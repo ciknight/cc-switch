@@ -15,14 +15,6 @@ program
   .action(() => require('../src/commands/init').run());
 
 program
-  .command('init-claude [dir]')
-  .description('Initialize a project CLAUDE.md from a template via an interactive claude session')
-  .option('--force', 'Overwrite an existing CLAUDE.md (backup to CLAUDE.md.bak, timestamped if it exists)')
-  .option('--no-launch', 'Only write the CLAUDE.md skeleton and docs directories; do not start claude')
-  .option('--template <path>', 'Use a custom CLAUDE.md template (its section structure is kept)')
-  .action((dir, options) => require('../src/commands/init-claude').run(dir, options));
-
-program
   .command('use <profile>')
   .description('Activate a profile (writes ~/.claude/settings.json by default)')
   .option('--local', 'Write to ./.claude/settings.local.json (project-only, not committed)')
