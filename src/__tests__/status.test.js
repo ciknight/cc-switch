@@ -29,6 +29,16 @@ test('maskToken returns *** for short tokens', () => {
   expect(maskToken('short')).toBe('***');
 });
 
+test('partial layers keep lower fields and identify mixed sources', () => {
+  const project = path.join(tmpDir, 'project.json');
+  writeSettings(globalPath, { model: 'global', env: { ANTHROPIC_BASE_URL: 'https://one.test' } });
+  writeSettings(project, { env: { ANTHROPIC_MODEL: 'shared' } });
+  writeSettings(localPath, { permissions: {} });
+  expect(resolveEffectiveView(localPath, globalPath, {}, project)).toMatchObject({
+    model: 'global', anthropicModel: 'shared', baseUrl: 'https://one.test', profileName: '(mixed)', scope: 'project',
+  });
+});
+
 test('resolveEffectiveView prefers local settings when present', () => {
   writeSettings(localPath, { model: 'sonnet', _ccSwitchProfile: 'glm', env: { ANTHROPIC_BASE_URL: 'https://local.test' } });
   writeSettings(globalPath, { model: 'opus', _ccSwitchProfile: 'opus', env: { ANTHROPIC_BASE_URL: 'https://global.test' } });

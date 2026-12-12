@@ -19,12 +19,13 @@ test('setupConfig creates private.json with given values', () => {
   expect(priv.ANTHROPIC_BASE_URL).toBe('https://api.test.com');
 });
 
-test('setupConfig creates base.json with permissions and plugins', () => {
+test('safe base has no implicit permissions or plugins and reinit preserves edits', () => {
   setupConfig('sk-test', 'https://api.test', tmpDir);
-  const base = JSON.parse(fs.readFileSync(path.join(tmpDir, 'base.json'), 'utf8'));
-  expect(base.permissions).toBeDefined();
-  expect(base.enabledPlugins).toBeDefined();
-  expect(base.language).toBe('Chinese');
+  const file = path.join(tmpDir, 'base.json');
+  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ env: {} });
+  fs.writeFileSync(file, '{"language":"Chinese"}');
+  setupConfig('updated', 'https://api.test', tmpDir, { replace: true });
+  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ language: 'Chinese' });
 });
 
 test('setupConfig copies all bundled preset profiles', () => {
@@ -41,7 +42,8 @@ test('setupConfig writes profiles.manifest.json matching bundled names', () => {
   setupConfig('sk-test', 'https://api.test', tmpDir);
   const { getBundledProfiles } = require('../sync-profiles');
   const manifest = JSON.parse(fs.readFileSync(path.join(tmpDir, 'profiles.manifest.json'), 'utf8'));
-  expect([...manifest].sort()).toEqual([...getBundledProfiles()].sort());
+  expect(manifest.version).toBe(2);
+  expect(Object.keys(manifest.profiles).sort()).toEqual([...getBundledProfiles()].sort());
 });
 
 test('setupConfig sets private.json to mode 600 on unix', () => {

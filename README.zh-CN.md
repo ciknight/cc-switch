@@ -1,204 +1,70 @@
 # cc-switch
 
-[![CI](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml/badge.svg)](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D18-green.svg)](package.json)
+[![CI](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml/badge.svg)](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml) [MIT](LICENSE) · 简体中文 | [English](README.md)
 
-**Claude Code 模型配置切换器** —— 一条命令在多个 API 端点、模型、密钥之间切换 Claude Code;可以按项目生效,也可以开一个不碰任何配置文件的一次性会话。
+在 Claude Code 的多个模型、API 端点和凭据之间切换。`use` 更新全局配置，`local` 只更新当前目录的项目配置，`env` 只启动一次会话。
 
-简体中文 | [English](README.md)
+## 安装与快速上手
 
-## 为什么需要它
-
-让 Claude Code 跑在不同供应商上(Anthropic 官方、GLM 兼容网关、其他代理),意味着来回改 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 和一堆模型覆盖变量。手动做就是反复编辑 `settings.json` —— 又慢又容易错,而且 token 会留在可能被提交的文件里。
-
-cc-switch 把这些配置拆成三层,替你合并:
-
-```
-base.json          # permissions、plugins、language —— 所有 profile 共享
-  + profile.json   # 模型相关的 env 变量
-  + private.json   # ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL(chmod 600,最后注入)
-= settings.json
-```
-
-凭据永远不会出现在模板文件里,每次切换都只是一条命令。
-
-## 功能
-
-- 一条命令切换 Claude Code 的 `settings.json` 配置(`use` 全局、`local` 项目级)
-- **会话级切换**(`env`):用任意 profile 启动一次性 Claude Code 会话 —— 不修改任何配置文件,多个终端可以同时跑不同供应商
-- 新增、编辑、删除自定义 profile
-- `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL` 始终私密 —— 从不进入模板
-- 支持 Windows、macOS、Linux(CI 在三个平台上跑全部测试)
-
-## 安装
-
-要求 Node.js >= 18。
-
-### 从 npm 安装
+需要 Node.js ≥ 18。启动会话还需要单独安装 Claude Code。
 
 ```bash
 npm install -g cc-switch
-```
-
-### 从源码安装(本地安装,无需发布到 npm)
-
-```bash
-git clone https://github.com/ciknight/cc-switch.git
-cd cc-switch
-npm run setup        # Windows;一步到位:依赖 + 全局 `cc-switch` 命令 + init
-make install         # macOS / Linux,同上
-```
-
-手动方式:
-
-```bash
-npm install -g .     # 把当前代码作为全局包安装(快照式,改代码后需重装)
-npm link             # 开发模式:全局命令链接到本目录,改代码即时生效
-npm run teardown     # 移除全局命令(保留 ~/.cc-switch 配置)
-```
-
-离线机器安装:
-
-```bash
-npm pack                          # 生成 cc-switch-1.0.0.tgz
-npm install -g cc-switch-1.0.0.tgz
-```
-
-### 初始化一次
-
-```bash
-cc-switch init
-```
-
-`init` 会引导输入 `AUTH_TOKEN` 和 `BASE_URL`,存入 `~/.cc-switch/private.json`(Unix 下 chmod 600),并复制预置 profile。
-
-## 快速上手
-
-```bash
-# 首次初始化:保存 API 凭据
-cc-switch init
-
-# 切换 profile(持久写入 ~/.claude/settings.json)
-cc-switch use sonnet
-cc-switch use glm
-
-# 仅当前项目生效
-cc-switch local opus
-
-# 用某个 profile 开一个一次性会话(不改任何文件)
-cc-switch env glm
-cc-switch env glm -- -c
-
-# 查看当前生效配置
-cc-switch status
-
-# 列出所有 profile
+cc-switch init                  # 输入 Token 和 HTTP(S) 端点；URL 留空使用官方地址
 cc-switch list
+cc-switch use glm               # 示例：先确认自己的网关支持对应模型
+cc-switch status
+cc-switch env --print glm       # 脱敏预览，不启动会话
+cc-switch env glm -- -c         # 继续会话
 ```
+
+从源码可运行 `npm run setup`（macOS/Linux 也可用 `make install`），安装依赖、注册全局命令、验证版本并初始化。开发时可使用 `npm install` 和 `npm link`。`npm run teardown` 只移除全局命令，保留用户配置。`npm pack` 生成的压缩包不包括运行时依赖，离线安装仍需本地依赖缓存。
+
+## 从旧版迁移
+
+- **安装不再自动修改用户目录。** 升级后执行 `cc-switch sync`，无需重新输入凭据。`init` 也会同步，重复初始化只在确认后替换凭据，保留已有 `base.json`。拒绝替换返回 2，输入提前结束或无效返回 1。
+- **普通切换只更新模型、认证和相关环境变量。** 不再默认写入权限、插件、语言、Hooks 或其他个人偏好。已有配置中的授权不会被自动撤销；如旧模板曾启用 `bypassPermissions` 或宽泛授权，请检查实际的全局及本地设置并按需移除。仅在已审查并信任模板时用 `use <profile> --apply-template` 或 `local <profile> --apply-template` 合并非模型字段；数组整体替换。
+- `_ccSwitchProfile` 记录切换名称，`_ccSwitchManaged` 记录上次写入的非凭据模型字段摘要。切换时只清除可确认由工具写入且未被修改的旧字段。旧版配置缺少摘要时不会猜测删除，请检查遗留模型覆盖项。
+- 曾使用旧版本将凭据写入 `.claude/settings.json` 的项目，请检查该文件和 Git 历史。若已泄露，应先撤销或轮换凭据，再清理历史。不要直接删除含有其他团队设置的文件。
 
 ## 命令
 
-| 命令 | 说明 |
+| 命令 | 行为 |
 |---|---|
-| `cc-switch init` | 初始化:保存 AUTH_TOKEN 和 BASE_URL,复制预置 profile |
-| `cc-switch use <profile>` | 激活 profile(默认全局) |
-| `cc-switch use <profile> --local` | 仅当前项目生效(写入 `./.claude/settings.local.json`,不进 git) |
-| `cc-switch local <profile>` | `use <profile> --local` 的快捷方式 |
-| `cc-switch env <profile> [args...]` | 用该 profile 启动一次性 Claude Code 会话 —— 不修改任何配置文件;profile 之后的参数透传给 `claude` |
-| `cc-switch env --print <profile>` | 打印 `env` 将注入的 settings JSON(调试用) |
-| `cc-switch list` | 列出所有可用 profile |
-| `cc-switch status` | 显示实际生效的配置:优先读 `./.claude/settings.local.json`,其次 `~/.claude/settings.json`(TOKEN 打码) |
-| `cc-switch add <name>` | 新建自定义 profile 并打开编辑器 |
-| `cc-switch edit <profile>` | 编辑 profile |
-| `cc-switch edit --base` | 编辑基础配置(permissions、plugins、language) |
-| `cc-switch edit --private` | 编辑 private.json(AUTH_TOKEN / BASE_URL) |
-| `cc-switch remove <profile>` | 删除自定义 profile(预置 profile 受保护) |
+| `cc-switch init` | 初始化 `~/.cc-switch/`，终端隐藏 Token 输入，复制初始基础模板并同步内置配置 |
+| `cc-switch sync` | 显式更新未修改的内置 profile；不初始化凭据 |
+| `cc-switch use <profile>` | 更新 `~/.claude/settings.json` |
+| `cc-switch local <profile>` 或 `cc-switch use <profile> --local` | 更新 `./.claude/settings.local.json` |
+| `cc-switch env <profile> [args...]` | 通过 `claude --settings <临时文件>` 启动子进程，继承标准输入输出并传递正常退出码 |
+| `cc-switch env --print <profile>` | 输出脱敏预览；放在 profile 后的 `--print` 会透传给 Claude Code |
+| `cc-switch list`、`cc-switch status` | 列出 profile、显示当前目录的文件配置视图 |
+| `cc-switch add <name>`、`cc-switch edit <name>` | 新建或编辑 profile；先使用 `VISUAL` 再用 `EDITOR`，可包含参数，带空格的路径需加引号 |
+| `cc-switch edit --base`、`cc-switch edit --private` | 编辑基础模板或默认凭据，两者不能与名称混用 |
+| `cc-switch remove <name>` | 删除自定义 profile；不清空已写入的设置，不撤销凭据 |
 
-## 工作原理
+## 配置和安全边界
 
-切换 profile 时,三层合并写入 `~/.claude/settings.json`(或 `local` / `--local` 时的 `./.claude/settings.local.json`):
-
-```
-base.json          # permissions、plugins、language
-  + profile.json   # 模型相关 env 变量
-  + private.json   # ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL(最后注入)
-= settings.json
-```
-
-`private.json` 里的凭据总是最后注入,从不出现在任何模板文件中。
-
-`status` 始终显示 Claude Code 实际读取的内容:优先 `./.claude/settings.local.json`,其次全局文件;`BASE_URL` / `AUTH_TOKEN` 取自生效文件的 `env` —— 自定义 profile 覆盖这些值时也能正确反映。切换后的文件带有 `_ccSwitchProfile` 标记,`status` 据此显示当前 profile;Claude Code 会忽略它。
-
-## 会话级切换
-
-`use` 和 `local` 通过重写 `settings.json` 持久化一个 profile。`env` 是会话级替代方案:合并同样的三层,只保留 `env` 和 `model`,写入临时文件,然后以 `claude --settings <临时文件>` 启动 Claude Code —— 这是官方的单会话覆盖机制,优先级在你的用户/项目配置之上,且完全不碰它们。
-
-```bash
-# 终端 A
-cc-switch env glm            # 用 glm 开一个交互会话
-
-# 终端 B —— 同一台机器、同一时刻、不同 profile
-cc-switch env gpt -- -c
-```
-
-- 不写入任何 `settings.json`;不更新 `state.json`,`status` 仍显示持久化的 profile
-- 临时文件(包含你的 token)在 Claude Code 退出后删除;Unix 下存活期间为 `chmod 600`
-- "unset" 就是不加前缀直接运行 `claude` —— 新开的终端自然回到全局配置
-- `claude` 的退出码原样透传
-- 如果 `claude` 不在 PATH,把 `CC_SWITCH_CLAUDE` 设为完整路径
-
-为什么不用 `export ANTHROPIC_BASE_URL=...`?常规会话中 settings 文件的 `env` 块会覆盖 shell 导出的同名变量,纯 export 会输给之前 `use` 写入的配置。`--settings` 才是单会话场景下可靠的覆盖层。
-
-> **注意:** v1.0 之前 `--local` 写的是 `./.claude/settings.json`(通常会被提交进 git)。
-> 如果你用过,请删除该文件 —— 它包含你的 token —— 若已提交请从 git 历史中清除。
-
-## 配置目录
-
-`init` 之后,配置位于 `~/.cc-switch/`:
-
-```
-~/.cc-switch/
-├── private.json              # 凭据(Unix 下 chmod 600)
-├── base.json                 # 基础配置模板
-├── state.json                # 当前激活的 profile 名
-├── profiles.manifest.json    # 预置 profile 清单
-└── profiles/
-    ├── glm.json
-    └── ...
-```
-
-预置 profile 在每次安装时由包内版本重新同步(`postinstall` 钩子):始终覆盖为捆绑版本,自定义 profile 永远不动。
-
-## 添加自定义 profile
-
-```bash
-cc-switch add my-model
-# 打开编辑器,带一个 profile 模板
-```
-
-profile 格式:
+`~/.cc-switch/base.json` 与 `~/.cc-switch/profiles/<name>.json` 按键递归合并，profile 优先。`private.json` 保存默认 `ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_BASE_URL`，仅作回退。若在 base 或 profile 更换端点，必须在同一层提供配套 Token。不要将含凭据的 profile 加入版本库。`env` 中所有值必须是字符串。例如：
 
 ```json
 {
-  "model": "sonnet",
-  "env": {
-    "ANTHROPIC_MODEL": "my-custom-model"
-  }
+  "env": { "ANTHROPIC_MODEL": "my-custom-model" }
 }
 ```
+
+- 普通模式管理顶层 `model` 和 `env` 中的 `ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_*_MODEL` 及相关描述、`ANTHROPIC_SMALL_FAST_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`、`CLAUDE_CODE_AUTO_COMPACT_WINDOW`、`CLAUDE_CODE_EFFORT_LEVEL`、`API_TIMEOUT_MS` 和上述两项凭据。
+- **持久设置包含明文凭据。** Git 仓库内目标必须未被跟踪且已被忽略，否则拒写。可在仓库根目录的 `.git/info/exclude` 中添加 `.claude/settings.local.json`，再用 `git check-ignore .claude/settings.local.json` 验证。不要在不可信或共享目录写入凭据。若只需临时切换，优先使用 `env`。
+- 覆盖已有 settings 或重新初始化凭据前，旧文件保存在 `~/.cc-switch/backups/`，路径会打印到 stderr。需要恢复时停止写入，核对备份来源，将所选 `.bak` 复制回对应目标并检查权限。备份可能含旧密钥，请自行定期清理。Unix 下敏感文件按 `0600` 创建；Windows 依赖目录 ACL。写入被中断后，如出现残留 `.write-lock`，仅在确认没有其他实例运行时移除该空目录。
+- `profiles.manifest.json` 记录内置文件摘要，兼容旧数组。已修改、同名冲突或退役的文件保留为自定义配置。升级遇到旧版文件归属不明时，请先保留副本并比较内容，再决定是否移走旧文件、重新执行 `sync`。
+- `status` 按全局 → 项目共享 → 项目本地逐字段覆盖。`state.json` 仅作旧版全局名称的兼容缓存。混合、已修改或已删除的来源会标注；不模拟组织策略、Shell、启动参数或当前运行中的会话。`local` 和 `env` 叠加时，低层未覆盖的模型变量可能继续生效，出现提示时请检查相应字段。
+- `env` 不更新持久 settings 或 state。临时文件含 Token，退出时清理；强制结束进程或断电可能留下文件。程序从绝对 PATH 目录解析，排除当前目录。也可将 `CC_SWITCH_CLAUDE` 设置为可信可执行文件的绝对路径。Windows 支持本地盘符的原生 `.exe` 和可验证的标准 npm `claude.cmd`，不执行任意批处理包装器。
 
 ## 开发
 
 ```bash
-git clone https://github.com/ciknight/cc-switch.git
-cd cc-switch
 npm ci
-npm test          # 101 个测试
+npm test
+npm pack --dry-run --ignore-scripts --offline
 ```
 
-CI 在 Ubuntu、Windows、macOS 上以 Node 18 和 22 跑全部测试,覆盖每次 push 和 pull request:[Actions](https://github.com/ciknight/cc-switch/actions)。
-
-## 许可证
-
-[MIT](LICENSE) © ci_kn
+CI 在推送至 `master` 和提交 PR 时运行 Ubuntu、Windows、macOS × Node 18、22、24 测试。测试用临时用户目录和替身程序，不需要真实 API 凭据。

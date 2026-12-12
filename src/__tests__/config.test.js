@@ -7,6 +7,7 @@ const path = require('path');
 jest.mock('../paths', () => {
   const path = require('path');
   return {
+    ...jest.requireActual('../paths'),
     getCCSwitchDir: () => global.__testCCSwitchDir,
     getProfilesDir: () => path.join(global.__testCCSwitchDir, 'profiles'),
     getClaudeSettingsPath: () => path.join(global.__testCCSwitchDir, '.claude', 'settings.json'),

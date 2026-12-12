@@ -1,77 +1,95 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * Cross-platform installer for cc-switch.
- *
- * Steps:
- *   1. Install local dependencies (npm install)
- *   2. Register the `cc-switch` command globally (npm install -g .)
- *   3. Run `cc-switch init` to write ~/.cc-switch config (interactive)
- *
- * Driven by `make install` (macOS/Linux) or `npm run setup` (any OS incl. Windows).
- */
+// Shared by make install / npm run setup and the global-only uninstall script.
 const { spawnSync } = require('child_process');
+const fs = require('fs');
 const path = require('path');
+const { version } = require('../package.json');
 
 const ROOT = path.join(__dirname, '..');
 const IS_WIN = process.platform === 'win32';
-const SHELL = IS_WIN; // resolve npm.cmd on Windows
 
-function banner(msg) {
-  console.log(`\n\x1b[36m▶ ${msg}\x1b[0m`);
+function run(command, args, cwd = ROOT, capture = false) {
+  return spawnSync(command, args, {
+    cwd, shell: false, encoding: 'utf8', stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
+  });
 }
 
-function fail(msg) {
-  console.error(`\x1b[31m✖ ${msg}\x1b[0m`);
-  process.exit(1);
+function npm(args, capture = false) {
+  // npm run supplies the CLI path. For direct Windows invocations use the npm
+  // bundled with this Node executable, never a .cmd in the working directory.
+  let cli = process.env.npm_execpath;
+  if (!cli || !path.isAbsolute(cli) || path.basename(cli) !== 'npm-cli.js') {
+    if (!IS_WIN) return run('npm', args, ROOT, capture);
+    cli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  }
+  return run(process.execPath, [cli, ...args], ROOT, capture);
 }
 
-/** Run a command inheriting stdio. Returns true on success. */
-function run(cmd, args, { cwd = ROOT } = {}) {
-  const res = spawnSync(cmd, args, { stdio: 'inherit', cwd, shell: SHELL });
-  return res.status === 0;
+function onPath(entry) {
+  const extensions = IS_WIN ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';') : [''];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    for (const ext of extensions) {
+      const candidate = path.resolve(dir.replace(/^"(.*)"$/, '$1'), `cc-switch${ext}`);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        fs.accessSync(candidate, fs.constants.X_OK);
+        // An earlier, unrelated installation can shadow the new command.
+        return fs.realpathSync.native(candidate) === fs.realpathSync.native(entry);
+      } catch { /* Not executable here. */ }
+    }
+  }
+  return false;
 }
 
 function main() {
-  banner('Installing dependencies');
-  if (!run('npm', ['install'])) {
-    fail('npm install failed. Check your network / package manager.');
+  console.log('Installing dependencies');
+  if (npm(['install']).status !== 0) throw new Error('npm install failed.');
+
+  console.log('Registering global command `cc-switch`');
+  if (npm(['install', '-g', '.']).status !== 0) {
+    console.warn('Global installation failed. Trying `npm link` instead.');
+    if (npm(['link']).status !== 0) throw new Error('Could not register cc-switch globally.');
   }
 
-  banner('Registering global command `cc-switch`');
-  if (!run('npm', ['install', '-g', '.'])) {
-    console.error(
-      '\x1b[33m! Global install was rejected — usually a permissions issue.\x1b[0m\n' +
-        '  Retry with elevated rights, for example:\n' +
-        '    macOS/Linux:  sudo npm install -g .\n' +
-        '    Windows:      open an elevated terminal and re-run, or use: npm link'
-    );
-    // Fall back to `npm link` (no copy; live link to this checkout).
-    console.log('\n  Trying `npm link` as a fallback...');
-    if (!run('npm', ['link'])) {
-      fail('Could not register cc-switch globally. See messages above.');
-    }
+  const result = npm(['prefix', '-g'], true);
+  const prefix = result.stdout?.trim();
+  if (result.status !== 0 || !prefix || !path.isAbsolute(prefix)) {
+    throw new Error('Could not determine the global npm prefix. Check `npm prefix -g`.');
+  }
+  const bin = IS_WIN ? prefix : path.join(prefix, 'bin');
+  const entry = path.join(bin, IS_WIN ? 'cc-switch.cmd' : 'cc-switch');
+  // Exercise the installed shim, not the checkout. cmd.exe only sees fixed
+  // arguments: even a prefix containing shell metacharacters stays in cwd.
+  const globalCli = (arg, capture = false) => IS_WIN
+    ? run(path.join(process.env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/c', '.\\cc-switch.cmd', arg], bin, capture)
+    : run(entry, [arg], bin, capture);
+  const check = globalCli('--version', true);
+  if (check.status !== 0 || check.stdout.trim() !== version) {
+    throw new Error(`Expected cc-switch ${version} at ${entry}. Check your global npm installation.`);
+  }
+  console.log(`Verified cc-switch ${version} at ${entry}`);
+  if (!onPath(entry)) {
+    console.warn(`The current PATH does not resolve to this installation. Put ${bin} first on PATH and reopen your terminal.`);
   }
 
-  banner('Verifying installation');
-  const cli = path.join(ROOT, 'bin', 'cli.js');
-  const verify = spawnSync('node', [cli, '--version'], { cwd: ROOT, encoding: 'utf8' });
-  if (verify.status !== 0) {
-    fail('cc-switch did not run after install.');
+  console.log('Initializing configuration');
+  const init = globalCli('init');
+  if (init.status === 2) {
+    console.log('cc-switch installed. Configuration skipped; existing settings were kept.');
+    return;
   }
-  console.log(`cc-switch ${verify.stdout.trim()} OK`);
-
-  banner('Initializing configuration');
-  console.log('You will be asked for ANTHROPIC_AUTH_TOKEN and ANTHROPIC_BASE_URL.');
-  // Run via the local CLI so it works even before the global bin is on PATH.
-  const ok = run('node', [cli, 'init']);
-  if (!ok) {
-    fail('`cc-switch init` did not complete. Re-run with: make install (or npm run setup).');
-  }
-
-  console.log('\n\x1b[32m✔ Done. `cc-switch` is installed and configured.\x1b[0m');
-  console.log('  Activate a profile with:  cc-switch use sonnet');
-  console.log('  See status with:          cc-switch status\n');
+  if (init.status !== 0) throw new Error('Initialization failed. Retry with `cc-switch init`.');
+  console.log('cc-switch is installed and configured. Run `cc-switch status` to see your settings.');
 }
 
-main();
+if (require.main === module) {
+  try {
+    main();
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { npm };

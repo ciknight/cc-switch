@@ -18,4 +18,16 @@ function getLocalClaudeSettingsPath(cwd) {
   return path.join(cwd, '.claude', 'settings.local.json');
 }
 
-module.exports = { getCCSwitchDir, getProfilesDir, getClaudeSettingsPath, getLocalClaudeSettingsPath };
+function validateProfileName(name) {
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,119}$/u.test(name) ||
+      name.endsWith('.') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
+    throw new Error('Invalid profile name. Use letters, digits, underscores, dots or hyphens, not a path.');
+  }
+  return name;
+}
+
+function profilePath(dir, name) {
+  return path.join(dir, `${validateProfileName(name)}.json`);
+}
+
+module.exports = { getCCSwitchDir, getProfilesDir, getClaudeSettingsPath, getLocalClaudeSettingsPath, validateProfileName, profilePath };

@@ -6,58 +6,59 @@ const program = new Command();
 program
   .name('cc-switch')
   .description('Claude Code model profile switcher')
-  .version('1.0.0')
+  .version(require('../package.json').version)
   .enablePositionalOptions();
 
-program
-  .command('init')
-  .description('Initialize: store AUTH_TOKEN and BASE_URL, copy preset profiles')
+program.command('init')
+  .description('Store credentials and sync bundled profiles')
   .action(() => require('../src/commands/init').run());
 
-program
-  .command('use <profile>')
-  .description('Activate a profile (writes ~/.claude/settings.json by default)')
-  .option('--local', 'Write to ./.claude/settings.local.json (project-only, not committed)')
+program.command('sync')
+  .description('Update bundled profiles, keeping local changes and retired profiles')
+  .action(() => require('../src/sync-profiles').run());
+
+const templateHelp = 'Also merge non-model template settings, including permissions and hooks (trusted templates only)';
+program.command('use <profile>')
+  .description('Update model and credentials in ~/.claude/settings.json')
+  .option('--local', 'Write to ./.claude/settings.local.json (must be ignored in Git repositories)')
+  .option('--apply-template', templateHelp)
   .action((profile, options) => require('../src/commands/use').run(profile, options));
 
-program
-  .command('local <profile>')
-  .description('Activate a profile for the current project only (writes ./.claude/settings.local.json)')
-  .action((profile) => require('../src/commands/use').run(profile, { local: true }));
+program.command('local <profile>')
+  .description('Activate a profile for the current project only')
+  .option('--apply-template', templateHelp)
+  .action((profile, options) => require('../src/commands/use').run(profile, { ...options, local: true }));
 
-program
-  .command('env <profile> [args...]')
-  .description('Start a one-off Claude Code session with this profile (no settings files modified; args after the profile pass through to claude)')
-  .allowUnknownOption()
+program.command('env <profile> [args...]')
+  .description('Start a one-off session; arguments after the profile pass through to claude')
   .passThroughOptions()
-  .option('--print', 'Print the injected settings JSON instead of launching (place before <profile>)')
+  .option('--print', 'Print a redacted preview instead of launching (place before <profile>)')
   .action((profile, args, options) => require('../src/commands/env').run(profile, args || [], options));
 
-program
-  .command('list')
+program.command('list')
   .description('List all available profiles')
   .action(() => require('../src/commands/list').run());
 
-program
-  .command('status')
-  .description('Show effective settings: reads ./.claude/settings.local.json first, then ~/.claude/settings.json (TOKEN masked)')
+program.command('status')
+  .description('Show merged user, project and local settings (credentials masked)')
   .action(() => require('../src/commands/status').run());
 
-program
-  .command('add <name>')
-  .description('Create a new custom profile and open it in an editor')
-  .action((name) => require('../src/commands/add').run(name));
+program.command('add <name>')
+  .description('Create a custom profile and open it in an editor')
+  .action(name => require('../src/commands/add').run(name));
 
-program
-  .command('edit [profile]')
+program.command('edit [profile]')
   .description('Edit a profile, base.json (--base), or private.json (--private)')
   .option('--base', 'Edit base.json')
   .option('--private', 'Edit private.json (TOKEN and URL)')
   .action((profile, options) => require('../src/commands/edit').run(profile, options));
 
-program
-  .command('remove <profile>')
-  .description('Delete a custom profile (built-in profiles are protected)')
-  .action((name) => require('../src/commands/remove').run(name));
+program.command('remove <profile>')
+  .description('Delete a custom profile; existing settings snapshots are unchanged')
+  .action(name => require('../src/commands/remove').run(name));
 
-program.parse();
+for (const command of program.commands) command.allowExcessArguments(false);
+program.parseAsync().catch(err => {
+  console.error(`Error: ${err.message}`);
+  process.exitCode = 1;
+});

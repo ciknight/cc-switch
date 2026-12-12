@@ -1,5 +1,6 @@
 'use strict';
-const { listProfiles, readState, readManifest } = require('../config');
+const { listProfiles, readManifest } = require('../config');
+const { currentView } = require('./status');
 
 function formatProfileList(profiles, builtIns, activeProfile) {
   return profiles.map(name => {
@@ -12,11 +13,14 @@ function formatProfileList(profiles, builtIns, activeProfile) {
 
 function run() {
   const profiles = listProfiles();
+  const activeProfile = currentView()?.profileName;
+  if (activeProfile && !profiles.includes(activeProfile)) {
+    console.log(`Active settings: ${activeProfile}${activeProfile.startsWith('(') ? '' : ' (removed)'}`);
+  }
   if (profiles.length === 0) {
     console.log('No profiles found. Run `cc-switch init` first.');
     return;
   }
-  const { activeProfile } = readState();
   const builtIns = readManifest();
   formatProfileList(profiles, builtIns, activeProfile).forEach(l => console.log(l));
 }

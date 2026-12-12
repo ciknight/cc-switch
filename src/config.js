@@ -1,79 +1,86 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { getCCSwitchDir, getProfilesDir } = require('./paths');
+const { getCCSwitchDir, getProfilesDir, validateProfileName, profilePath } = require('./paths');
+const { assertPath, readJson, writeJson } = require('./storage');
+const { object, validateSettings, buildSettings } = require('./merge');
 
-function readJson(filePath) {
-  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+function readState(dir = getCCSwitchDir()) {
+  const file = path.join(dir, 'state.json');
+  try {
+    if (!assertPath(file)) return {};
+    const state = readJson(file);
+    if (!object(state)) throw new Error('Invalid state');
+    if (state.activeProfile !== undefined) validateProfileName(state.activeProfile);
+    return state;
+  } catch {
+    console.warn('Ignoring unreadable state.json; using settings metadata.');
+    return {};
+  }
 }
 
-function writeJson(filePath, data) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+function writeState(data, dir = getCCSwitchDir()) {
+  writeJson(path.join(dir, 'state.json'), data);
 }
 
-function readState() {
-  const p = path.join(getCCSwitchDir(), 'state.json');
-  if (!fs.existsSync(p)) return {};
-  return readJson(p);
+function readManifestData(dir = getCCSwitchDir()) {
+  const file = path.join(dir, 'profiles.manifest.json');
+  if (!assertPath(file)) return { names: [], hashes: new Map() };
+  const data = readJson(file);
+  if (Array.isArray(data)) return { names: data.map(validateProfileName), hashes: new Map() };
+  if (!object(data) || data.version !== 2 || !object(data.profiles)) throw new Error('Invalid profile manifest');
+  const hashes = new Map(Object.entries(data.profiles));
+  for (const [name, hash] of hashes) {
+    validateProfileName(name);
+    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid profile digest');
+  }
+  return { names: [...hashes.keys()], hashes };
 }
 
-function writeState(data) {
-  writeJson(path.join(getCCSwitchDir(), 'state.json'), data);
-}
-
-function readManifest() {
-  const p = path.join(getCCSwitchDir(), 'profiles.manifest.json');
-  if (!fs.existsSync(p)) return [];
-  return readJson(p);
-}
+function readManifest(dir) { return readManifestData(dir).names; }
 
 function listProfiles(dir = getProfilesDir()) {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir)
-    .filter(f => f.endsWith('.json'))
-    .map(f => f.replace(/\.json$/, ''));
+  if (!assertPath(dir, true)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter(f => f.isFile() && f.name.endsWith('.json'))
+    .map(f => f.name.slice(0, -5)).sort();
 }
 
-function profileExists(name) {
-  return fs.existsSync(path.join(getProfilesDir(), `${name}.json`));
+function profileExists(name, dir = getProfilesDir()) {
+  const file = profilePath(dir, name);
+  assertPath(dir, true);
+  return !!assertPath(file);
 }
 
-function isBuiltIn(name) {
-  return readManifest().includes(name);
+function isBuiltIn(name, dir) {
+  return readManifest(dir).some(entry => entry.toLowerCase() === name.toLowerCase());
 }
 
-function readPrivate() {
-  const p = path.join(getCCSwitchDir(), 'private.json');
-  if (!fs.existsSync(p)) {
-    console.error('Error: private.json not found. Run `cc-switch init` first.');
-    process.exit(1);
+function readSettings(file) {
+  const data = readJson(file);
+  // 兼容旧版 Kimi 模板及由它生成的 settings。
+  if (object(data?.env) && Number.isSafeInteger(data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)) {
+    data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
   }
-  return readJson(p);
+  return validateSettings(data, file);
 }
 
-function readBase() {
-  const p = path.join(getCCSwitchDir(), 'base.json');
-  if (!fs.existsSync(p)) {
-    console.error('Error: base.json not found. Run `cc-switch init` first.');
-    process.exit(1);
+function loadSettings(dir, name) {
+  validateProfileName(name);
+  assertPath(dir, true);
+  const base = path.join(dir, 'base.json');
+  const priv = path.join(dir, 'private.json');
+  for (const file of [base, priv]) {
+    if (!assertPath(file)) throw new Error(`${path.basename(file)} not found. Run \`cc-switch init\` first.`);
   }
-  return readJson(p);
-}
-
-function readProfile(name) {
-  const p = path.join(getProfilesDir(), `${name}.json`);
-  if (!fs.existsSync(p)) {
-    console.error(`Error: profile "${name}" not found. Run \`cc-switch list\` to see available profiles.`);
-    process.exit(1);
+  const profiles = path.join(dir, 'profiles');
+  if (!profileExists(name, profiles)) {
+    throw new Error(`profile "${name}" not found. Available profiles: ${listProfiles(profiles).join(', ') || '(none)'}`);
   }
-  return readJson(p);
+  return buildSettings(readSettings(base), readSettings(profilePath(profiles, name)), readJson(priv));
 }
 
 module.exports = {
-  readJson, writeJson,
-  readState, writeState,
-  readManifest,
-  listProfiles, profileExists, isBuiltIn,
-  readPrivate, readBase, readProfile,
+  readJson, writeJson, readState, writeState, readManifest, readManifestData,
+  listProfiles, profileExists, isBuiltIn, readSettings, loadSettings,
 };

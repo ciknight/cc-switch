@@ -37,7 +37,8 @@ test('applyProfile writes merged settings.json', () => {
   expect(settings.model).toBe('sonnet');
   expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test');
   expect(settings.env.ANTHROPIC_BASE_URL).toBe('https://api.test');
-  expect(settings.env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe('0');
+  expect(settings.env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBeUndefined();
+  expect(settings.permissions).toBeUndefined();
 });
 
 test('applyProfile glm sets model env vars', () => {

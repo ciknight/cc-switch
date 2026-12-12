@@ -1,217 +1,70 @@
 # cc-switch
 
-[![CI](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml/badge.svg)](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D18-green.svg)](package.json)
+[![CI](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml/badge.svg)](https://github.com/ciknight/cc-switch/actions/workflows/ci.yml) [MIT](LICENSE) · [简体中文](README.zh-CN.md) | English
 
-**Claude Code model profile switcher** — one command to switch Claude Code between API endpoints, models, and credentials; scope a profile to a project; or launch a one-off session without touching any settings file.
+Switch Claude Code models, endpoints and credentials. Use `use` for user settings, `local` for the current project, or `env` for one session.
 
-[简体中文](README.zh-CN.md) | English
+## Install and start
 
-## Why
-
-Running Claude Code against different providers (Anthropic official, GLM-compatible gateways, other proxies) means juggling `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and a handful of model-override env vars. Doing that by hand means editing `settings.json` — slow, error-prone, and your token ends up living in files you might commit.
-
-cc-switch splits that configuration into three layers and merges them for you:
-
-```
-base.json          # permissions, plugins, language — shared by every profile
-  + profile.json   # model-specific env vars
-  + private.json   # ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL (chmod 600, injected last)
-= settings.json
-```
-
-Credentials never appear in templates, and every switch is a single command.
-
-## Features
-
-- Switch Claude Code's `settings.json` profile with a single command (`use`, project-scoped `local`)
-- **Session-level switching** (`env`): start a one-off Claude Code session with any profile — no settings files modified, each terminal can run a different provider simultaneously
-- Add, edit, and remove custom profiles
-- Keeps `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL` private — never in templates
-- Works on Windows, macOS, and Linux (CI-tested on all three)
-
-## Installation
-
-Requires Node.js >= 18.
-
-### From npm
+Requires Node.js ≥ 18. Install Claude Code separately to launch sessions.
 
 ```bash
 npm install -g cc-switch
-```
-
-### From source (local install — no npm publish needed)
-
-```bash
-git clone https://github.com/ciknight/cc-switch.git
-cd cc-switch
-npm run setup        # Windows; one shot: deps + global `cc-switch` + init
-make install         # macOS / Linux, same thing
-```
-
-Manual alternatives:
-
-```bash
-npm install -g .     # install this checkout as a global package (snapshot)
-npm link             # dev mode: global command links here, code changes apply live
-npm run teardown     # remove the global command (keeps ~/.cc-switch)
-```
-
-Install on an offline machine:
-
-```bash
-npm pack                          # produces cc-switch-1.0.0.tgz
-npm install -g cc-switch-1.0.0.tgz
-```
-
-### Initialize once
-
-```bash
-cc-switch init
-```
-
-`init` prompts for your `AUTH_TOKEN` and `BASE_URL`, stores them in `~/.cc-switch/private.json` (chmod 600 on Unix), and copies the bundled profiles.
-
-## Quick Start
-
-```bash
-# First-time setup: store your API credentials
-cc-switch init
-
-# Switch to a profile (persists to ~/.claude/settings.json)
-cc-switch use sonnet
-cc-switch use glm
-
-# Switch for the current project only
-cc-switch local opus
-
-# One-off session with a profile (no files modified)
-cc-switch env glm
-cc-switch env glm -- -c
-
-# See what's active
-cc-switch status
-
-# List all profiles
+cc-switch init                 # Enter a token and HTTP(S) endpoint; blank URL selects the official endpoint
 cc-switch list
+cc-switch use glm              # Example: check that your gateway supports the model first
+cc-switch status
+cc-switch env --print glm      # Redacted preview, no session
+cc-switch env glm -- -c        # Continue a session
 ```
+
+From source, `npm run setup` (or `make install` on macOS/Linux) installs dependencies, registers the global command, verifies its version and initializes your configuration. For development, use `npm install` and `npm link`. `npm run teardown` removes the global command but retains your configuration. The `npm pack` tarball does not bundle runtime dependencies; an offline installation still needs them cached locally.
+
+## Upgrading
+
+- **Installing no longer modifies your home configuration.** Run `cc-switch sync` after an upgrade. `init` also syncs, preserves existing `base.json` and asks before replacing credentials. Declining returns 2; invalid or incomplete input returns 1.
+- **Ordinary switches only update model, credential and related environment keys.** They no longer apply permissions, plugins, language, hooks or other preferences by default. Existing grants are not automatically revoked. Check both user and local settings for old `bypassPermissions` or broad grants and remove them if unwanted. Only after reviewing and trusting the templates, use `use <profile> --apply-template` or `local <profile> --apply-template` to also merge non-model settings. Arrays are replaced as a whole.
+- `_ccSwitchProfile` records the selected name. `_ccSwitchManaged` stores digests for non-credential model fields. Switching removes stale fields only when they still match the last managed value. Check old overrides manually when migrating files without digests.
+- Older releases could write tokens to `.claude/settings.json`. Check that file and Git history. Revoke or rotate exposed credentials before cleaning history. Preserve unrelated team settings.
 
 ## Commands
 
-| Command | Description |
+| Command | Behavior |
 |---|---|
-| `cc-switch init` | Initialize: store AUTH_TOKEN and BASE_URL, copy preset profiles |
-| `cc-switch use <profile>` | Activate a profile (global by default) |
-| `cc-switch use <profile> --local` | Activate for current project only (writes `./.claude/settings.local.json`, not committed to git) |
-| `cc-switch local <profile>` | Shortcut for `use <profile> --local` |
-| `cc-switch env <profile> [args...]` | Start a one-off Claude Code session with this profile — no settings files modified; args after the profile pass through to `claude` |
-| `cc-switch env --print <profile>` | Print the settings JSON that `env` would inject (debugging) |
-| `cc-switch list` | List all available profiles |
-| `cc-switch status` | Show effective settings: reads `./.claude/settings.local.json` first, then `~/.claude/settings.json` (TOKEN masked) |
-| `cc-switch add <name>` | Create a new custom profile and open it in an editor |
-| `cc-switch edit <profile>` | Edit a profile |
-| `cc-switch edit --base` | Edit base config (permissions, plugins, language) |
-| `cc-switch edit --private` | Edit private.json (AUTH_TOKEN / BASE_URL) |
-| `cc-switch remove <profile>` | Delete a custom profile (built-in profiles are protected) |
+| `cc-switch init` | Initialize `~/.cc-switch/`, hide token input on a terminal, create the base template and sync presets |
+| `cc-switch sync` | Explicitly update unchanged bundled profiles without initializing credentials |
+| `cc-switch use <profile>` | Update `~/.claude/settings.json` |
+| `cc-switch local <profile>` or `cc-switch use <profile> --local` | Update `./.claude/settings.local.json` |
+| `cc-switch env <profile> [args...]` | Run `claude --settings <temporary file>` with inherited stdio and pass through normal exit codes |
+| `cc-switch env --print <profile>` | Print a redacted preview. After the profile, `--print` goes to Claude Code |
+| `cc-switch list`, `cc-switch status` | List profiles or show the settings file view for this directory |
+| `cc-switch add <name>`, `cc-switch edit <name>` | Create or edit a profile. `VISUAL` takes precedence over `EDITOR`; arguments are supported, quote paths with spaces |
+| `cc-switch edit --base`, `cc-switch edit --private` | Edit the base template or default credentials; choose exactly one target |
+| `cc-switch remove <name>` | Delete a custom profile, without resetting settings snapshots or revoking credentials |
 
-## How It Works
+## Configuration and safeguards
 
-Switching a profile merges three layers into `~/.claude/settings.json` (or `./.claude/settings.local.json` with `local` / `--local`):
-
-```
-base.json          # permissions, plugins, language settings
-  + profile.json   # model-specific env vars
-  + private.json   # ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL (injected last)
-= settings.json
-```
-
-Credentials in `private.json` are always injected last and never appear in any template file.
-
-`status` always shows what Claude Code actually reads: it prefers `./.claude/settings.local.json`
-over the global file, and takes `BASE_URL` / `AUTH_TOKEN` from the effective file's `env` — so a
-custom profile overriding those values is reflected correctly. Switched files carry a
-`_ccSwitchProfile` marker so `status` can name the active profile; Claude Code ignores it.
-
-## Session-Level Switching
-
-`use` and `local` persist a profile by rewriting a `settings.json`. `env` is the session-level
-alternative: it merges the same three layers, keeps only `env` and `model`, writes them to a
-temporary file, and starts Claude Code with `claude --settings <temp-file>` — the official
-one-session override, applied above your user/project settings without touching them.
-
-```bash
-# Terminal A
-cc-switch env glm            # interactive session on glm
-
-# Terminal B — same machine, same moment, different profile
-cc-switch env gpt -- -c
-```
-
-- Nothing is written to any `settings.json`; `state.json` is not updated, so `status` keeps
-  reporting the persisted profile.
-- The temp file (which contains your token) is deleted when Claude Code exits; on Unix it is
-  `chmod 600` while it exists.
-- "Unset" is simply running `claude` without the prefix — a fresh terminal is back on the
-  global settings.
-- Exit code of `claude` is passed through.
-- If `claude` is not on PATH, set `CC_SWITCH_CLAUDE` to its full path.
-
-Why not `export ANTHROPIC_BASE_URL=...`? A settings-file `env` block overrides same-named
-shell variables in regular sessions, so plain exports lose to whatever `use` wrote earlier.
-`--settings` is the layer that reliably wins for one session.
-
-> **Note:** Before v1.0, `--local` wrote `./.claude/settings.json` (which is usually committed to git).
-> If you used it, delete that file — it contains your token — and remove it from git history if committed.
-
-## Configuration Directory
-
-After `init`, your config lives at `~/.cc-switch/`:
-
-```
-~/.cc-switch/
-├── private.json              # credentials (chmod 600 on Unix)
-├── base.json                 # base settings template
-├── state.json                # active profile name
-├── profiles.manifest.json    # built-in profile list
-└── profiles/
-    ├── glm.json
-    └── ...
-```
-
-Built-in profiles are re-synced from the package on every install (`postinstall` hook):
-they are always overwritten with the bundled versions, custom profiles are never touched.
-
-## Adding a Custom Profile
-
-```bash
-cc-switch add my-model
-# opens editor with a stub profile
-```
-
-Profile format:
+`~/.cc-switch/profiles/<name>.json` overrides `~/.cc-switch/base.json` recursively. `private.json` supplies fallback `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` values. Changing the endpoint in the base or profile requires an explicit matching token in the same layer. Keep profiles containing credentials out of version control. Use strings for all `env` values. Example:
 
 ```json
 {
-  "model": "sonnet",
-  "env": {
-    "ANTHROPIC_MODEL": "my-custom-model"
-  }
+  "env": { "ANTHROPIC_MODEL": "my-custom-model" }
 }
 ```
+
+- Default switches manage `model` and the following environment settings: `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL` and related descriptions, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `CLAUDE_CODE_EFFORT_LEVEL`, `API_TIMEOUT_MS` and the two credential fields above.
+- **Persisted settings contain plaintext credentials.** In Git repositories, local writes require an untracked and ignored target. For example, add `.claude/settings.local.json` to `.git/info/exclude` at the repository root and verify with `git check-ignore .claude/settings.local.json`. Do not store credentials in untrusted or shared directories. Prefer `env` for temporary switches.
+- Existing settings and replaced credentials are backed up under `~/.cc-switch/backups/`; the path is printed to stderr. To restore, stop other writers, verify the backup's origin, copy the chosen `.bak` back to the corresponding target and check permissions. Backups may contain old tokens; clean them up periodically. Sensitive files are created with mode `0600` on Unix. Windows relies on directory ACLs. After an interrupted write, remove the empty `.write-lock` directory only after confirming no other instances are running.
+- `profiles.manifest.json` records hashes of managed files and accepts legacy name arrays. Edited, conflicting or retired profiles are retained as custom files. When ownership is uncertain, back up and compare the old file before moving it aside and running `sync` again.
+- `status` merges user → shared project → local project fields. `state.json` is only a fallback for legacy global profile names. Mixed, changed and removed profiles are flagged. This file view does not simulate enterprise policies, shell variables, CLI options or running sessions. With `local` and `env`, lower-layer overrides can still apply to omitted model fields. Check any inheritance warnings.
+- `env` leaves persistent settings and state untouched. Its temporary file contains a token and is removed on exit; a forced kill or power loss can leave it behind. Executables are resolved from absolute PATH directories excluding the working directory. Set `CC_SWITCH_CLAUDE` to an absolute trusted executable path to override discovery. Windows supports local drive paths to native `.exe` programs and verified standard npm `claude.cmd` shims, not arbitrary batch wrappers.
 
 ## Development
 
 ```bash
-git clone https://github.com/ciknight/cc-switch.git
-cd cc-switch
 npm ci
-npm test          # 101 tests
+npm test
+npm pack --dry-run --ignore-scripts --offline
 ```
 
-CI runs the full suite on Ubuntu, Windows, and macOS against Node 18 and 22 on every push and
-pull request: [Actions](https://github.com/ciknight/cc-switch/actions).
-
-## License
-
-[MIT](LICENSE) © ci_kn
+CI runs on pushes to `master` and pull requests across Ubuntu, Windows and macOS with Node 18, 22 and 24. Tests use isolated home directories and stand-ins, not real API credentials.

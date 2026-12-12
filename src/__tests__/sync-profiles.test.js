@@ -3,72 +3,79 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { BUNDLED_PROFILES_DIR, getBundledProfiles, syncProfiles } = require('../sync-profiles');
+const { readManifest, readJson, writeJson } = require('../config');
+const { digest } = require('../storage');
 
-let tmpDir;
+let tmpDir, dir, manifest;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-switch-sync-'));
+  dir = path.join(tmpDir, 'profiles');
+  manifest = path.join(tmpDir, 'profiles.manifest.json');
 });
-afterEach(() => {
-  fs.rmSync(tmpDir, { recursive: true });
-});
+afterEach(() => fs.rmSync(tmpDir, { recursive: true }));
 
-test('getBundledProfiles lists repo profiles without extension', () => {
+test('all bundled profiles have unique names and string env values', () => {
   const names = getBundledProfiles();
   expect(names.length).toBeGreaterThan(0);
-  expect(new Set(names).size).toBe(names.length); // unique
+  expect(new Set(names).size).toBe(names.length);
   for (const name of names) {
     expect(name).not.toMatch(/\.json$/);
-    expect(fs.existsSync(path.join(BUNDLED_PROFILES_DIR, `${name}.json`))).toBe(true);
+    const profile = readJson(path.join(BUNDLED_PROFILES_DIR, `${name}.json`));
+    for (const value of Object.values(profile.env)) expect(typeof value).toBe('string');
   }
 });
 
-test('syncProfiles creates target dir and copies all bundled profiles + manifest', () => {
-  const target = path.join(tmpDir, 'fresh');
+test('sync creates profiles and manifest; repeat sync leaves files alone', () => {
   const bundled = getBundledProfiles();
-  const synced = syncProfiles(target);
-  expect(synced).toEqual(bundled);
+  expect(syncProfiles(tmpDir)).toEqual(bundled);
   for (const name of bundled) {
-    expect(fs.readFileSync(path.join(target, 'profiles', `${name}.json`), 'utf8'))
-      .toBe(fs.readFileSync(path.join(BUNDLED_PROFILES_DIR, `${name}.json`), 'utf8'));
+    expect(readJson(path.join(dir, `${name}.json`))).toEqual(readJson(path.join(BUNDLED_PROFILES_DIR, `${name}.json`)));
   }
-  const manifest = JSON.parse(fs.readFileSync(path.join(target, 'profiles.manifest.json'), 'utf8'));
-  expect(manifest).toEqual(bundled);
+  expect(readManifest(tmpDir)).toEqual(bundled);
+  const spy = jest.spyOn(fs, 'renameSync');
+  try {
+    syncProfiles(tmpDir);
+    expect(spy.mock.calls.filter(([, file]) => file !== manifest)).toEqual([]);
+  } finally { spy.mockRestore(); }
 });
 
-test('syncProfiles overwrites stale built-in profiles with bundled versions', () => {
+test('only replace a stale profile when the stored digest proves ownership', () => {
   const probe = getBundledProfiles()[0];
-  fs.mkdirSync(path.join(tmpDir, 'profiles'), { recursive: true });
-  fs.writeFileSync(path.join(tmpDir, 'profiles', `${probe}.json`), '{"outdated":true}', 'utf8');
-  syncProfiles(tmpDir);
-  const synced = JSON.parse(fs.readFileSync(path.join(tmpDir, 'profiles', `${probe}.json`), 'utf8'));
-  expect(synced).toEqual(JSON.parse(fs.readFileSync(path.join(BUNDLED_PROFILES_DIR, `${probe}.json`), 'utf8')));
+  fs.mkdirSync(dir);
+  const file = path.join(dir, `${probe}.json`);
+  const old = '{"outdated":true}';
+  fs.writeFileSync(file, old);
+  expect(syncProfiles(tmpDir)).not.toContain(probe);
+  expect(fs.readFileSync(file, 'utf8')).toBe(old);
+  writeJson(manifest, { version: 2, profiles: { [probe]: digest(old) } });
+  expect(syncProfiles(tmpDir)).toContain(probe);
+  expect(readJson(file)).toEqual(readJson(path.join(BUNDLED_PROFILES_DIR, `${probe}.json`)));
+  writeJson(file, { model: 'user' });
+  expect(syncProfiles(tmpDir)).not.toContain(probe);
+  expect(readJson(file).model).toBe('user');
 });
 
-test('syncProfiles preserves custom profiles not in the manifest', () => {
-  fs.mkdirSync(path.join(tmpDir, 'profiles'), { recursive: true });
-  const custom = { model: 'my-model', env: { ANTHROPIC_MODEL: 'my-model' } };
-  fs.writeFileSync(path.join(tmpDir, 'profiles', 'custom.json'), JSON.stringify(custom), 'utf8');
+test('preserves custom profiles not in manifest', () => {
+  const file = path.join(dir, 'custom.json');
+  writeJson(file, { model: 'custom' });
   syncProfiles(tmpDir);
-  expect(JSON.parse(fs.readFileSync(path.join(tmpDir, 'profiles', 'custom.json'), 'utf8'))).toEqual(custom);
+  expect(readJson(file)).toEqual({ model: 'custom' });
 });
 
-test('syncProfiles removes managed profiles that are no longer bundled', () => {
-  const kept = getBundledProfiles()[0];
-  fs.mkdirSync(path.join(tmpDir, 'profiles'), { recursive: true });
-  fs.writeFileSync(path.join(tmpDir, 'profiles', 'retired.json'), '{}', 'utf8');
-  fs.writeFileSync(path.join(tmpDir, 'profiles.manifest.json'), JSON.stringify(['retired', kept]), 'utf8');
+test('legacy retired profiles are retained but no longer managed', () => {
+  const file = path.join(dir, 'retired.json');
+  writeJson(file, { model: 'custom' });
+  writeJson(manifest, ['retired']);
   syncProfiles(tmpDir);
-  expect(fs.existsSync(path.join(tmpDir, 'profiles', 'retired.json'))).toBe(false);
-  expect(fs.existsSync(path.join(tmpDir, 'profiles', `${kept}.json`))).toBe(true);
+  expect(readJson(file)).toEqual({ model: 'custom' });
+  expect(readManifest(tmpDir)).not.toContain('retired');
 });
 
-test('syncProfiles heals a corrupt manifest and still syncs', () => {
-  fs.mkdirSync(path.join(tmpDir, 'profiles'), { recursive: true });
-  fs.writeFileSync(path.join(tmpDir, 'profiles.manifest.json'), '{not json', 'utf8');
-  const bundled = syncProfiles(tmpDir);
-  const manifest = JSON.parse(fs.readFileSync(path.join(tmpDir, 'profiles.manifest.json'), 'utf8'));
-  expect(manifest).toEqual(bundled);
-  for (const name of bundled) {
-    expect(fs.existsSync(path.join(tmpDir, 'profiles', `${name}.json`))).toBe(true);
-  }
+test.each(['{not json', '["../private"]'])('heals bad manifest without deleting content: %s', raw => {
+  const file = path.join(tmpDir, 'private.json');
+  writeJson(file, { intact: true });
+  fs.writeFileSync(manifest, raw);
+  expect(syncProfiles(tmpDir)).toEqual(getBundledProfiles());
+  expect(readManifest(tmpDir)).toEqual(getBundledProfiles());
+  expect(readJson(file)).toEqual({ intact: true });
 });
