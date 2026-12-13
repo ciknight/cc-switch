@@ -100,11 +100,13 @@ test('resolveEffectiveView returns undefined for missing env keys', () => {
 });
 
 test('resolveEffectiveView reports (modified) only when a field written by the switch no longer matches', () => {
-  const applied = { _ccSwitchProfile: 'glm', env: { ANTHROPIC_MODEL: 'glm-5.1' }, effortLevel: 'high' };
+  const applied = { _ccSwitchProfile: 'glm', env: { ANTHROPIC_MODEL: 'glm-5.1', ENABLE_TOOL_SEARCH: 'true' }, effortLevel: 'high' };
   writeSettings(globalPath, { ...applied, _ccSwitchManaged: buildManaged(applied) });
   const view = () => resolveEffectiveView(localPath, globalPath, {}).profileName;
   expect(view()).toBe('glm');
   writeSettings(globalPath, { ...applied, effortLevel: 'low', _ccSwitchManaged: buildManaged(applied) });
+  expect(view()).toBe('(modified)');
+  writeSettings(globalPath, { ...applied, env: { ...applied.env, ENABLE_TOOL_SEARCH: 'false' }, _ccSwitchManaged: buildManaged(applied) });
   expect(view()).toBe('(modified)');
   // 旧版扁平记录：只追踪 env 与 model。
   writeSettings(globalPath, { ...applied, effortLevel: 'low', _ccSwitchManaged: { ANTHROPIC_MODEL: digest('glm-5.1') } });

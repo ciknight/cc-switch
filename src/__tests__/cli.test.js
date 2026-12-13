@@ -67,15 +67,22 @@ test('default switches preserve unrelated fields and permissions, remove proven 
   expect(readJson(globalFile).language).toBe('Chinese');
 });
 
-test('switches apply the top-level settings written in a profile and clean them up later', () => {
+test('switches apply the settings written in a profile and clean them up later', () => {
   init();
-  writeJson(path.join(config, 'profiles', 'custom.json'), { effortLevel: 'high', env: { ANTHROPIC_MODEL: 'custom-model' } });
-  expect(JSON.parse(run(['env', '--print', 'custom']).stdout).effortLevel).toBe('high');
+  writeJson(path.join(config, 'profiles', 'custom.json'), {
+    effortLevel: 'high',
+    env: { ANTHROPIC_MODEL: 'custom-model', ENABLE_TOOL_SEARCH: true },
+  });
+  const preview = JSON.parse(run(['env', '--print', 'custom']).stdout);
+  expect(preview.effortLevel).toBe('high');
+  expect(preview.env.ENABLE_TOOL_SEARCH).toBe('***'); // 清单之外的 env 值在预览中脱敏
   expect(run(['use', 'custom']).status).toBe(0);
   expect(readJson(globalFile).effortLevel).toBe('high');
+  expect(readJson(globalFile).env.ENABLE_TOOL_SEARCH).toBe('true');
   expect(readJson(globalFile).language).toBeUndefined();
   expect(run(['use', 'glm']).status).toBe(0);
   expect(readJson(globalFile).effortLevel).toBeUndefined();
+  expect(readJson(globalFile).env.ENABLE_TOOL_SEARCH).toBeUndefined();
   expect(run(['use', 'custom']).status).toBe(0);
   writeJson(globalFile, { ...readJson(globalFile), effortLevel: 'max' });
   const switched = run(['use', 'glm']);

@@ -85,9 +85,11 @@ function buildSettings(base, profile, priv) {
   return { ...merged, env: { ...merged.env, ...auth } };
 }
 
-// 普通切换写入的内容：受管 env、model，以及 profile 自身写明的其他顶层字段。
+// 普通切换写入的内容：受管 env 键、model，以及 profile 自身写明的其他字段。
 function modelSettings(merged, profile) {
-  const env = Object.fromEntries(Object.entries(merged.env).filter(([key]) => managedKey(key)));
+  const declared = profile.env || {};
+  const env = Object.fromEntries(Object.entries(merged.env)
+    .filter(([key]) => managedKey(key) || Object.hasOwn(declared, key)));
   const extras = {};
   for (const [key, value] of Object.entries(profile)) {
     if (key !== 'env' && key !== 'model' && !META_KEYS.has(key)) extras[key] = value;
@@ -120,11 +122,14 @@ function parseManaged(raw) {
   const top = {};
   if (!object(raw)) return { env, top };
   if (object(raw.env) || object(raw.top)) {
-    for (const [key, value] of Object.entries(raw.env || {})) if (managedKey(key)) env[key] = value;
-    for (const [key, value] of Object.entries(raw.top || {})) {
-      if (key !== 'env' && !META_KEYS.has(key)) top[key] = value;
+    for (const [key, value] of Object.entries(object(raw.env) ? raw.env : {})) {
+      if (!UNSAFE_KEYS.has(key)) env[key] = value;
+    }
+    for (const [key, value] of Object.entries(object(raw.top) ? raw.top : {})) {
+      if (key !== 'env' && !META_KEYS.has(key) && !UNSAFE_KEYS.has(key)) top[key] = value;
     }
   } else {
+    // 旧版只会写入受管 env 键，其余键不能证明出自工具。
     for (const [key, value] of Object.entries(raw)) {
       if (key === 'model') top.model = value;
       else if (managedKey(key)) env[key] = value;
@@ -165,15 +170,17 @@ function cleanTree(target, tree, retained, prefix = []) {
   }
 }
 
-// 清除上次由工具写入且未被改动的字段，返回被用户改动的顶层字段路径。
+// 清除上次由工具写入且未被改动的字段，返回被用户改过、仍留在设置里的 env 键和顶层字段路径。
 function cleanManaged(current, raw) {
-  const retained = [];
+  const edited = { env: [], top: [] };
   const { env, top } = parseManaged(raw);
   for (const [key, hash] of Object.entries(env)) {
-    if (typeof current.env?.[key] === 'string' && digest(current.env[key]) === hash) delete current.env[key];
+    if (!Object.hasOwn(current.env || {}, key)) continue;
+    if (typeof current.env[key] === 'string' && digest(current.env[key]) === hash) delete current.env[key];
+    else edited.env.push(key);
   }
-  cleanTree(current, top, retained);
-  return retained;
+  cleanTree(current, top, edited.top);
+  return edited;
 }
 
 function treeMatches(target, tree) {

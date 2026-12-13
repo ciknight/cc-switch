@@ -107,16 +107,20 @@ describe('profile-level settings', () => {
   );
   const credentials = { ANTHROPIC_AUTH_TOKEN: 'sk-x', ANTHROPIC_BASE_URL: 'https://x' };
 
-  test('modelSettings adds only the top-level fields written in the profile itself', () => {
-    // base.json 的非模型字段、非受管 env（无论来自哪一层）和元数据键都不写入。
+  const priv = { ANTHROPIC_AUTH_TOKEN: 'sk-x', ANTHROPIC_BASE_URL: 'https://x' };
+
+  test('modelSettings adds only the settings written in the profile itself', () => {
+    // base.json 的非模型字段、非受管 env 和元数据键都不写入。
     expect(modelSettings(merged, profile)).toEqual({
-      env: { ANTHROPIC_MODEL: 'opus-x', ...credentials },
+      env: { ANTHROPIC_MODEL: 'opus-x', EXTRA: '1', ...credentials },
       model: 'opus',
       effortLevel: 'high',
     });
-    const priv = { ANTHROPIC_AUTH_TOKEN: 'sk-x', ANTHROPIC_BASE_URL: 'https://x' };
     const envOnly = { env: { ANTHROPIC_MODEL: 'opus-x' } };
     expect(modelSettings(buildSettings({}, envOnly, priv), envOnly)).toEqual({ env: { ANTHROPIC_MODEL: 'opus-x', ...credentials } });
+    // profile 写了 base.json 中已有的非受管键时，写入的是 profile 的值。
+    const override = { env: { ATTR: '1' } };
+    expect(modelSettings(buildSettings({ env: { ATTR: '0' } }, override, priv), override)).toEqual({ env: { ATTR: '1', ...credentials } });
   });
 
   test('modelSettings rejects unsafe keys from the profile', () => {
@@ -126,7 +130,7 @@ describe('profile-level settings', () => {
   test('managed record tracks env and profile-level fields per leaf, without credentials', () => {
     const patch = { ...modelSettings(merged, profile), hooks: { Stop: [{ hooks: ['a'] }], PreToolUse: [] } };
     const managed = buildManaged(patch);
-    expect(managed.env).toEqual({ ANTHROPIC_MODEL: digest('opus-x') });
+    expect(managed.env).toEqual({ ANTHROPIC_MODEL: digest('opus-x'), EXTRA: digest('1') });
     expect(managed.top).toEqual({
       model: digest('opus'),
       effortLevel: digest('high'),
@@ -145,31 +149,35 @@ describe('profile-level settings', () => {
       ...patch,
       effortLevel: 'max',
       hooks: { Stop: ['a'], PreToolUse: ['mine'] },
-      env: { ...patch.env, CUSTOM: '1' },
+      env: { ...patch.env, EXTRA: '2', CUSTOM: '1' },
       permissions: {},
     };
-    expect(cleanManaged(current, buildManaged(patch))).toEqual([['effortLevel'], ['hooks', 'PreToolUse']]);
+    expect(cleanManaged(current, buildManaged(patch))).toEqual({ env: ['EXTRA'], top: [['effortLevel'], ['hooks', 'PreToolUse']] });
     expect(current).toEqual({
       effortLevel: 'max',
       hooks: { PreToolUse: ['mine'] },
-      env: { ...credentials, CUSTOM: '1' },
+      env: { ...credentials, EXTRA: '2', CUSTOM: '1' },
       permissions: {},
     });
   });
 
   test('cleanManaged removes an emptied parent and leaves untracked settings alone', () => {
-    const current = { env: {}, statusLine: { type: 'command' }, effortLevel: 'user', permissions: { deny: [] } };
-    expect(cleanManaged(current, buildManaged({ env: {}, statusLine: { type: 'command' } }))).toEqual([]);
-    expect(current).toEqual({ env: {}, effortLevel: 'user', permissions: { deny: [] } });
+    const current = { env: { USER_KEY: '1' }, statusLine: { type: 'command' }, effortLevel: 'user', permissions: { deny: [] } };
+    expect(cleanManaged(current, buildManaged({ env: {}, statusLine: { type: 'command' } }))).toEqual({ env: [], top: [] });
+    expect(current).toEqual({ env: { USER_KEY: '1' }, effortLevel: 'user', permissions: { deny: [] } });
   });
 
   test('legacy flat managed records still clean and detect changes', () => {
     const legacy = { ANTHROPIC_MODEL: digest('glm-x'), model: digest('sonnet') };
     const current = { env: { ANTHROPIC_MODEL: 'glm-x', CUSTOM: '1' }, model: 'sonnet', effortLevel: 'high' };
-    expect(cleanManaged(current, legacy)).toEqual([]);
+    expect(cleanManaged(current, legacy)).toEqual({ env: [], top: [] });
     expect(current).toEqual({ env: { CUSTOM: '1' }, effortLevel: 'high' });
     const intact = { env: { ANTHROPIC_MODEL: 'glm-x' }, model: 'sonnet' };
     expect(isManagedModified(intact, legacy)).toBe(false);
     expect(isManagedModified({ ...intact, model: 'opus' }, legacy)).toBe(true);
+    // 旧版从不写非受管 env，这类记录不能证明字段出自工具。
+    const untracked = { env: { EXTRA: '1' } };
+    expect(cleanManaged(untracked, { EXTRA: digest('1') })).toEqual({ env: [], top: [] });
+    expect(untracked.env.EXTRA).toBe('1');
   });
 });

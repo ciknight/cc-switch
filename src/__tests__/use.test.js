@@ -66,6 +66,32 @@ test('applyProfile writes top-level settings from the profile and drops them whe
   }
 });
 
+test('applyProfile treats env keys declared by the profile like its other settings', () => {
+  const settingsPath = path.join(tmpDir, 'settings.json');
+  const ccDir = path.join(tmpDir, 'cc');
+  fs.writeFileSync(path.join(ccDir, 'profiles', 'tuned.json'), JSON.stringify({
+    env: { ANTHROPIC_MODEL: 'tuned', ENABLE_TOOL_SEARCH: true },
+  }), 'utf8');
+  const logs = quiet();
+  const toolSearch = () => read(settingsPath).env.ENABLE_TOOL_SEARCH;
+  try {
+    applyProfile('tuned', settingsPath, ccDir);
+    expect(toolSearch()).toBe('true');
+    // base.json 的非受管 env 仍需 --apply-template。
+    expect(read(settingsPath).env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBeUndefined();
+    applyProfile('sonnet', settingsPath, ccDir);
+    expect(toolSearch()).toBeUndefined();
+    applyProfile('tuned', settingsPath, ccDir);
+    write(settingsPath, { ...read(settingsPath), env: { ...read(settingsPath).env, ENABLE_TOOL_SEARCH: 'false' } });
+    applyProfile('sonnet', settingsPath, ccDir);
+    expect(toolSearch()).toBe('false');
+    expect(logs.warn.mock.calls.flat().join(' ')).toContain('ENABLE_TOOL_SEARCH');
+  } finally {
+    logs.warn.mockRestore();
+    logs.error.mockRestore();
+  }
+});
+
 test('applyProfile keeps a user-edited profile setting that the next profile does not set', () => {
   const settingsPath = path.join(tmpDir, 'settings.json');
   const ccDir = path.join(tmpDir, 'cc');

@@ -45,12 +45,13 @@ function applyProfile(profileName, settingsPath, configDir, { recordState = true
     const exists = assertPath(settingsPath);
     const current = exists ? readSettings(settingsPath) : {};
     // 仅清除上次写入且用户未修改的受管字段。旧版无摘要，保留不明字段。
+    const { env: editedEnv, top: editedTop } = cleanManaged(current, current._ccSwitchManaged);
     const retained = new Set();
-    for (const segments of cleanManaged(current, current._ccSwitchManaged)) {
-      if (!hasPath(patch, segments)) retained.add(segments.join('.'));
-    }
     for (const key of Object.keys(current.env || {})) {
-      if (managedKey(key) && !Object.hasOwn(patch.env, key)) retained.add(key);
+      if ((managedKey(key) || editedEnv.includes(key)) && !Object.hasOwn(patch.env, key)) retained.add(key);
+    }
+    for (const segments of editedTop) {
+      if (!hasPath(patch, segments)) retained.add(segments.join('.'));
     }
     if (current.model && !patch.model) retained.add('model');
     if (retained.size) console.warn(`Preserving existing overrides; check these settings: ${[...retained].join(', ')}`);

@@ -39,11 +39,12 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true });
 });
 
-test('buildEnvSettings includes top-level settings written in the profile itself', () => {
+test('buildEnvSettings includes the settings written in the profile itself', () => {
   const { buildEnvSettings } = require('../commands/env');
   const out = buildEnvSettings(ccDir, 'high');
   expect(out.effortLevel).toBe('high');
-  expect(out.env.EXTRA).toBeUndefined(); // 非受管 env 仍不注入
+  expect(out.env.EXTRA).toBe('1');
+  expect(out.env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBeUndefined(); // base.json 的非受管 env 不注入
   expect(out.language).toBeUndefined(); // base.json 的非模型字段不注入
   expect(out.permissions).toBeUndefined();
 });
