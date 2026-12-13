@@ -2,8 +2,8 @@
 const path = require('path');
 const { getClaudeSettingsPath, getLocalClaudeSettingsPath, getProfilesDir } = require('../paths');
 const { readState, readSettings, listProfiles } = require('../config');
-const { assertPath, digest } = require('../storage');
-const { managedKey, object } = require('../merge');
+const { assertPath } = require('../storage');
+const { managedKey, object, isManagedModified } = require('../merge');
 
 function maskToken(token) {
   if (typeof token !== 'string' || token.length < 16) return '***';
@@ -62,16 +62,8 @@ function resolveEffectiveView(localPath, globalPath, state = {}, projectPath) {
       profileName = (typeof state === 'function' ? state() : state).activeProfile;
     }
     if (typeof profileName !== 'string') profileName = undefined;
-    if (object(settings._ccSwitchManaged)) {
-      const changed = Object.entries(settings._ccSwitchManaged).some(([key, hash]) => {
-        const value = key === 'model' ? settings.model : settings.env?.[key];
-        return typeof value !== 'string' || digest(value) !== hash;
-      });
-      const extra = keys.some(key => key !== 'ANTHROPIC_AUTH_TOKEN' && key !== 'ANTHROPIC_BASE_URL' &&
-        !Object.hasOwn(settings._ccSwitchManaged, key));
-      if (changed || extra || (settings.model && !Object.hasOwn(settings._ccSwitchManaged, 'model'))) {
-        profileName = '(modified)';
-      }
+    if (object(settings._ccSwitchManaged) && isManagedModified(settings, settings._ccSwitchManaged)) {
+      profileName = '(modified)';
     }
     if (inherited) profileName = '(mixed)';
     source = layer;

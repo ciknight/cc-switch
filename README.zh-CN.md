@@ -23,8 +23,8 @@ cc-switch env glm -- -c         # 继续会话
 ## 从旧版迁移
 
 - **安装不再自动修改用户目录。** 升级后执行 `cc-switch sync`，无需重新输入凭据。`init` 也会同步，重复初始化只在确认后替换凭据，保留已有 `base.json`。拒绝替换返回 2，输入提前结束或无效返回 1。
-- **普通切换只更新模型、认证和相关环境变量。** 不再默认写入权限、插件、语言、Hooks 或其他个人偏好。已有配置中的授权不会被自动撤销；如旧模板曾启用 `bypassPermissions` 或宽泛授权，请检查实际的全局及本地设置并按需移除。仅在已审查并信任模板时用 `use <profile> --apply-template` 或 `local <profile> --apply-template` 合并非模型字段；数组整体替换。
-- `_ccSwitchProfile` 记录切换名称，`_ccSwitchManaged` 记录上次写入的非凭据模型字段摘要。切换时只清除可确认由工具写入且未被修改的旧字段。旧版配置缺少摘要时不会猜测删除，请检查遗留模型覆盖项。
+- **普通切换更新模型、认证、相关环境变量，以及所选 profile 自身写明的顶层字段（如 `effortLevel`）。** 不再默认写入 `base.json` 中的权限、插件、语言、Hooks 等非模型设置。已有配置中的授权不会被自动撤销；如旧模板曾启用 `bypassPermissions` 或宽泛授权，请检查实际的全局及本地设置并按需移除。仅在已审查并信任模板时用 `use <profile> --apply-template` 或 `local <profile> --apply-template` 合并 `base.json` 的其余设置；数组整体替换。
+- `_ccSwitchProfile` 记录切换名称，`_ccSwitchManaged` 记录上次写入的非凭据环境变量和顶层字段摘要，对象按叶子逐项记录。切换时只清除可确认由工具写入且未被修改的旧字段。旧版配置缺少摘要时不会猜测删除，请检查遗留模型覆盖项。
 - 曾使用旧版本将凭据写入 `.claude/settings.json` 的项目，请检查该文件和 Git 历史。若已泄露，应先撤销或轮换凭据，再清理历史。不要直接删除含有其他团队设置的文件。
 
 ## 命令
@@ -52,7 +52,7 @@ cc-switch env glm -- -c         # 继续会话
 }
 ```
 
-- 普通模式管理顶层 `model` 和 `env` 中的 `ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_*_MODEL` 及相关描述、`ANTHROPIC_SMALL_FAST_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`、`CLAUDE_CODE_AUTO_COMPACT_WINDOW`、`CLAUDE_CODE_EFFORT_LEVEL`、`API_TIMEOUT_MS` 和上述两项凭据。
+- 普通模式管理顶层 `model`、`env` 中的 `ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_*_MODEL` 及相关描述、`ANTHROPIC_SMALL_FAST_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`、`CLAUDE_CODE_AUTO_COMPACT_WINDOW`、`CLAUDE_CODE_EFFORT_LEVEL`、`API_TIMEOUT_MS`、上述两项凭据，以及所选 profile 文件中出现的其他顶层字段（如 `effortLevel`）。profile 文件视为可信内容，按原样写入。`base.json` 的其余设置（包括其中未列出的环境变量）需要 `--apply-template`。
 - **持久设置包含明文凭据。** Git 仓库内目标必须未被跟踪且已被忽略，否则拒写。可在仓库根目录的 `.git/info/exclude` 中添加 `.claude/settings.local.json`，再用 `git check-ignore .claude/settings.local.json` 验证。不要在不可信或共享目录写入凭据。若只需临时切换，优先使用 `env`。
 - 覆盖已有 settings 或重新初始化凭据前，旧文件保存在 `~/.cc-switch/backups/`，路径会打印到 stderr。需要恢复时停止写入，核对备份来源，将所选 `.bak` 复制回对应目标并检查权限。备份可能含旧密钥，请自行定期清理。Unix 下敏感文件按 `0600` 创建；Windows 依赖目录 ACL。写入被中断后，如出现残留 `.write-lock`，仅在确认没有其他实例运行时移除该空目录。
 - `profiles.manifest.json` 记录内置文件摘要，兼容旧数组。已修改、同名冲突或退役的文件保留为自定义配置。升级遇到旧版文件归属不明时，请先保留副本并比较内容，再决定是否移走旧文件、重新执行 `sync`。

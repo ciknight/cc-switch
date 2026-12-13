@@ -4,14 +4,13 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { loadSettings } = require('../config');
-const { modelSettings } = require('../merge');
+const { loadProfileBundle } = require('../config');
 const { getCCSwitchDir } = require('../paths');
 const { resolveClaudeBin, buildSpawnInvocation } = require('../launcher');
 const { warnInherited, redactSettings } = require('./status');
 
 function buildEnvSettings(configDir, profileName) {
-  return modelSettings(loadSettings(configDir, profileName));
+  return loadProfileBundle(configDir, profileName).patch;
 }
 
 function waitForChild(child) {

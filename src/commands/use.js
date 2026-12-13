@@ -3,9 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { getCCSwitchDir, getClaudeSettingsPath, getLocalClaudeSettingsPath } = require('../paths');
-const { loadSettings, readSettings, writeState } = require('../config');
-const { assertPath, backup, digest, withLock, writeJson } = require('../storage');
-const { deepMerge, managedKey, modelSettings, object } = require('../merge');
+const { loadProfileBundle, readSettings, writeState } = require('../config');
+const { assertPath, backup, withLock, writeJson } = require('../storage');
+const { deepMerge, managedKey, buildManaged, cleanManaged, hasPath } = require('../merge');
 const { warnInherited } = require('./status');
 
 function checkGitTarget(file) {
@@ -37,34 +37,26 @@ function checkGitTarget(file) {
 
 function applyProfile(profileName, settingsPath, configDir, { recordState = true, applyTemplate = false, local = false } = {}) {
   return withLock(configDir, () => {
-    const merged = loadSettings(configDir, profileName);
-    const patch = modelSettings(merged);
+    const { merged, patch } = loadProfileBundle(configDir, profileName);
     if (local) {
       checkGitTarget(settingsPath);
       warnInherited(patch, 'local');
     }
     const exists = assertPath(settingsPath);
     const current = exists ? readSettings(settingsPath) : {};
-    const previous = current._ccSwitchManaged;
     // 仅清除上次写入且用户未修改的受管字段。旧版无摘要，保留不明字段。
-    if (object(previous)) {
-      for (const [key, hash] of Object.entries(previous)) {
-        if (key !== 'model' && !managedKey(key)) continue;
-        const target = key === 'model' ? current : current.env;
-        if (typeof target?.[key] === 'string' && digest(target[key]) === hash) delete target[key];
-      }
+    const retained = new Set();
+    for (const segments of cleanManaged(current, current._ccSwitchManaged)) {
+      if (!hasPath(patch, segments)) retained.add(segments.join('.'));
     }
-    const retained = Object.keys(current.env || {}).filter(key => managedKey(key) && !Object.hasOwn(patch.env, key));
-    if (current.model && !patch.model) retained.push('model');
-    if (retained.length) console.warn(`Preserving existing overrides; check these settings: ${retained.join(', ')}`);
+    for (const key of Object.keys(current.env || {})) {
+      if (managedKey(key) && !Object.hasOwn(patch.env, key)) retained.add(key);
+    }
+    if (current.model && !patch.model) retained.add('model');
+    if (retained.size) console.warn(`Preserving existing overrides; check these settings: ${[...retained].join(', ')}`);
     const settings = deepMerge(current, applyTemplate ? merged : patch);
     settings._ccSwitchProfile = profileName;
-    const managed = {};
-    if (patch.model) managed.model = digest(patch.model);
-    for (const [key, value] of Object.entries(patch.env)) {
-      if (key !== 'ANTHROPIC_AUTH_TOKEN' && key !== 'ANTHROPIC_BASE_URL') managed[key] = digest(value);
-    }
-    settings._ccSwitchManaged = managed;
+    settings._ccSwitchManaged = buildManaged(patch);
     if (exists) console.error(`Backup: ${backup(settingsPath, configDir)}`);
     writeJson(settingsPath, settings);
     if (recordState) {

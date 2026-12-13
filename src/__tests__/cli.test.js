@@ -67,6 +67,22 @@ test('default switches preserve unrelated fields and permissions, remove proven 
   expect(readJson(globalFile).language).toBe('Chinese');
 });
 
+test('switches apply the top-level settings written in a profile and clean them up later', () => {
+  init();
+  writeJson(path.join(config, 'profiles', 'custom.json'), { effortLevel: 'high', env: { ANTHROPIC_MODEL: 'custom-model' } });
+  expect(JSON.parse(run(['env', '--print', 'custom']).stdout).effortLevel).toBe('high');
+  expect(run(['use', 'custom']).status).toBe(0);
+  expect(readJson(globalFile).effortLevel).toBe('high');
+  expect(readJson(globalFile).language).toBeUndefined();
+  expect(run(['use', 'glm']).status).toBe(0);
+  expect(readJson(globalFile).effortLevel).toBeUndefined();
+  expect(run(['use', 'custom']).status).toBe(0);
+  writeJson(globalFile, { ...readJson(globalFile), effortLevel: 'max' });
+  const switched = run(['use', 'glm']);
+  expect(switched.stderr).toContain('effortLevel');
+  expect(readJson(globalFile).effortLevel).toBe('max');
+});
+
 test('preserves manual overrides, warns about lower layers and reports mixed settings', () => {
   init();
   expect(run(['use', 'kimi']).status).toBe(0);

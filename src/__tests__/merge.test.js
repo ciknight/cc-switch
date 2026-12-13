@@ -1,5 +1,8 @@
 'use strict';
-const { deepMerge, buildSettings, validateSettings } = require('../merge');
+const { digest } = require('../storage');
+const {
+  deepMerge, buildSettings, validateSettings, modelSettings, buildManaged, cleanManaged, isManagedModified,
+} = require('../merge');
 
 test('deepMerge combines disjoint objects', () => {
   expect(deepMerge({ a: 1 }, { b: 2 })).toEqual({ a: 1, b: 2 });
@@ -88,4 +91,85 @@ test('validateSettings reports offending env key and rejects invalid keys or NUL
     .toThrow('Invalid env key in qwen.json');
   expect(() => validateSettings({ env: { SECRET: 'abc\0def' } }, 'qwen.json'))
     .toThrow('Invalid env entry "SECRET" in qwen.json: NUL byte is not allowed');
+});
+
+describe('profile-level settings', () => {
+  const profile = {
+    model: 'opus',
+    env: { ANTHROPIC_MODEL: 'opus-x', EXTRA: '1' },
+    effortLevel: 'high',
+    _ccSwitchProfile: 'spoof',
+  };
+  const merged = buildSettings(
+    { env: { ATTR: '0' }, permissions: { allow: [] }, effortLevel: 'low' },
+    profile,
+    { ANTHROPIC_AUTH_TOKEN: 'sk-x', ANTHROPIC_BASE_URL: 'https://x' },
+  );
+  const credentials = { ANTHROPIC_AUTH_TOKEN: 'sk-x', ANTHROPIC_BASE_URL: 'https://x' };
+
+  test('modelSettings adds only the top-level fields written in the profile itself', () => {
+    // base.json 的非模型字段、非受管 env（无论来自哪一层）和元数据键都不写入。
+    expect(modelSettings(merged, profile)).toEqual({
+      env: { ANTHROPIC_MODEL: 'opus-x', ...credentials },
+      model: 'opus',
+      effortLevel: 'high',
+    });
+    const priv = { ANTHROPIC_AUTH_TOKEN: 'sk-x', ANTHROPIC_BASE_URL: 'https://x' };
+    const envOnly = { env: { ANTHROPIC_MODEL: 'opus-x' } };
+    expect(modelSettings(buildSettings({}, envOnly, priv), envOnly)).toEqual({ env: { ANTHROPIC_MODEL: 'opus-x', ...credentials } });
+  });
+
+  test('modelSettings rejects unsafe keys from the profile', () => {
+    expect(() => modelSettings(merged, { hooks: JSON.parse('{"__proto__":{"x":1}}') })).toThrow('Unsafe configuration key');
+  });
+
+  test('managed record tracks env and profile-level fields per leaf, without credentials', () => {
+    const patch = { ...modelSettings(merged, profile), hooks: { Stop: [{ hooks: ['a'] }], PreToolUse: [] } };
+    const managed = buildManaged(patch);
+    expect(managed.env).toEqual({ ANTHROPIC_MODEL: digest('opus-x') });
+    expect(managed.top).toEqual({
+      model: digest('opus'),
+      effortLevel: digest('high'),
+      hooks: { Stop: digest('[{"hooks":["a"]}]'), PreToolUse: digest('[]') },
+    });
+    expect(isManagedModified(patch, managed)).toBe(false);
+    expect(isManagedModified({ ...patch, effortLevel: 'low' }, managed)).toBe(true);
+    expect(isManagedModified({ ...patch, hooks: { Stop: [{ hooks: ['a'] }], PreToolUse: [] }, extra: 1 }, managed)).toBe(false);
+    const { model, ...withoutModel } = patch;
+    expect(isManagedModified(withoutModel, managed)).toBe(true);
+  });
+
+  test('cleanManaged removes unmodified fields and reports the ones edited by the user', () => {
+    const patch = { ...modelSettings(merged, profile), hooks: { Stop: ['a'], PreToolUse: ['b'] } };
+    const current = {
+      ...patch,
+      effortLevel: 'max',
+      hooks: { Stop: ['a'], PreToolUse: ['mine'] },
+      env: { ...patch.env, CUSTOM: '1' },
+      permissions: {},
+    };
+    expect(cleanManaged(current, buildManaged(patch))).toEqual([['effortLevel'], ['hooks', 'PreToolUse']]);
+    expect(current).toEqual({
+      effortLevel: 'max',
+      hooks: { PreToolUse: ['mine'] },
+      env: { ...credentials, CUSTOM: '1' },
+      permissions: {},
+    });
+  });
+
+  test('cleanManaged removes an emptied parent and leaves untracked settings alone', () => {
+    const current = { env: {}, statusLine: { type: 'command' }, effortLevel: 'user', permissions: { deny: [] } };
+    expect(cleanManaged(current, buildManaged({ env: {}, statusLine: { type: 'command' } }))).toEqual([]);
+    expect(current).toEqual({ env: {}, effortLevel: 'user', permissions: { deny: [] } });
+  });
+
+  test('legacy flat managed records still clean and detect changes', () => {
+    const legacy = { ANTHROPIC_MODEL: digest('glm-x'), model: digest('sonnet') };
+    const current = { env: { ANTHROPIC_MODEL: 'glm-x', CUSTOM: '1' }, model: 'sonnet', effortLevel: 'high' };
+    expect(cleanManaged(current, legacy)).toEqual([]);
+    expect(current).toEqual({ env: { CUSTOM: '1' }, effortLevel: 'high' });
+    const intact = { env: { ANTHROPIC_MODEL: 'glm-x' }, model: 'sonnet' };
+    expect(isManagedModified(intact, legacy)).toBe(false);
+    expect(isManagedModified({ ...intact, model: 'opus' }, legacy)).toBe(true);
+  });
 });

@@ -3,6 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { formatStatus, maskToken, resolveEffectiveView } = require('../commands/status');
+const { buildManaged } = require('../merge');
+const { digest } = require('../storage');
 
 let tmpDir;
 let localPath;
@@ -95,6 +97,18 @@ test('resolveEffectiveView returns undefined for missing env keys', () => {
   expect(view.anthropicModel).toBeUndefined();
   expect(view.baseUrl).toBeUndefined();
   expect(view.authToken).toBeUndefined();
+});
+
+test('resolveEffectiveView reports (modified) only when a field written by the switch no longer matches', () => {
+  const applied = { _ccSwitchProfile: 'glm', env: { ANTHROPIC_MODEL: 'glm-5.1' }, effortLevel: 'high' };
+  writeSettings(globalPath, { ...applied, _ccSwitchManaged: buildManaged(applied) });
+  const view = () => resolveEffectiveView(localPath, globalPath, {}).profileName;
+  expect(view()).toBe('glm');
+  writeSettings(globalPath, { ...applied, effortLevel: 'low', _ccSwitchManaged: buildManaged(applied) });
+  expect(view()).toBe('(modified)');
+  // 旧版扁平记录：只追踪 env 与 model。
+  writeSettings(globalPath, { ...applied, effortLevel: 'low', _ccSwitchManaged: { ANTHROPIC_MODEL: digest('glm-5.1') } });
+  expect(view()).toBe('glm');
 });
 
 test('resolveEffectiveView throws on corrupt JSON', () => {

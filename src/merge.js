@@ -1,6 +1,9 @@
 'use strict';
+const { digest } = require('./storage');
 const TOKEN = 'ANTHROPIC_AUTH_TOKEN';
 const URL_KEY = 'ANTHROPIC_BASE_URL';
+const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const META_KEYS = new Set(['_ccSwitchProfile', '_ccSwitchManaged']);
 const MODEL_KEYS = new Set([
   TOKEN, URL_KEY, 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL',
   'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'API_TIMEOUT_MS', 'CLAUDE_CODE_EFFORT_LEVEL',
@@ -59,7 +62,7 @@ function endpoint(value) {
 function deepMerge(base, override) {
   const result = { ...base };
   for (const [key, value] of Object.entries(override)) {
-    if (['__proto__', 'prototype', 'constructor'].includes(key)) throw new Error('Unsafe configuration key');
+    if (UNSAFE_KEYS.has(key)) throw new Error('Unsafe configuration key');
     result[key] = object(value) ? deepMerge(object(result[key]) ? result[key] : {}, value) : value;
   }
   return result;
@@ -82,9 +85,127 @@ function buildSettings(base, profile, priv) {
   return { ...merged, env: { ...merged.env, ...auth } };
 }
 
-function modelSettings(merged) {
+// 普通切换写入的内容：受管 env、model，以及 profile 自身写明的其他顶层字段。
+function modelSettings(merged, profile) {
   const env = Object.fromEntries(Object.entries(merged.env).filter(([key]) => managedKey(key)));
-  return merged.model ? { env, model: merged.model } : { env };
+  const extras = {};
+  for (const [key, value] of Object.entries(profile)) {
+    if (key !== 'env' && key !== 'model' && !META_KEYS.has(key)) extras[key] = value;
+  }
+  return deepMerge(merged.model ? { env, model: merged.model } : { env }, extras);
 }
 
-module.exports = { deepMerge, buildSettings, modelSettings, managedKey, validatePrivate, validateSettings, object };
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (object(value)) {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+// 字符串沿用旧版的原文摘要；数组按键序无关的 JSON 取摘要。
+function leafDigest(value) {
+  return digest(typeof value === 'string' ? value : canonicalJson(value));
+}
+
+// 对象逐叶子记录摘要，用户改过的叶子不会被当作工具写入而清除。
+function snapshot(value) {
+  if (!object(value)) return leafDigest(value);
+  return Object.fromEntries(Object.keys(value).map(key => [key, snapshot(value[key])]));
+}
+
+// 兼容旧版扁平格式：受管 env 键与 model 的摘要放在同一层。
+function parseManaged(raw) {
+  const env = {};
+  const top = {};
+  if (!object(raw)) return { env, top };
+  if (object(raw.env) || object(raw.top)) {
+    for (const [key, value] of Object.entries(raw.env || {})) if (managedKey(key)) env[key] = value;
+    for (const [key, value] of Object.entries(raw.top || {})) {
+      if (key !== 'env' && !META_KEYS.has(key)) top[key] = value;
+    }
+  } else {
+    for (const [key, value] of Object.entries(raw)) {
+      if (key === 'model') top.model = value;
+      else if (managedKey(key)) env[key] = value;
+    }
+  }
+  return { env, top };
+}
+
+function buildManaged(patch) {
+  const env = {};
+  const top = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'env') {
+      for (const [name, text] of Object.entries(value)) {
+        if (name !== TOKEN && name !== URL_KEY) env[name] = digest(text);
+      }
+    } else if (!META_KEYS.has(key)) {
+      top[key] = snapshot(value);
+    }
+  }
+  return { env, top };
+}
+
+function cleanTree(target, tree, retained, prefix = []) {
+  if (!object(target) || !object(tree)) return;
+  for (const [key, entry] of Object.entries(tree)) {
+    if (!Object.hasOwn(target, key)) continue;
+    const path = [...prefix, key];
+    if (typeof entry === 'string') {
+      if (leafDigest(target[key]) === entry) delete target[key];
+      else retained.push(path);
+    } else if (object(target[key])) {
+      cleanTree(target[key], entry, retained, path);
+      if (!Object.keys(target[key]).length) delete target[key];
+    } else {
+      retained.push(path);
+    }
+  }
+}
+
+// 清除上次由工具写入且未被改动的字段，返回被用户改动的顶层字段路径。
+function cleanManaged(current, raw) {
+  const retained = [];
+  const { env, top } = parseManaged(raw);
+  for (const [key, hash] of Object.entries(env)) {
+    if (typeof current.env?.[key] === 'string' && digest(current.env[key]) === hash) delete current.env[key];
+  }
+  cleanTree(current, top, retained);
+  return retained;
+}
+
+function treeMatches(target, tree) {
+  if (!object(target) || !object(tree)) return false;
+  for (const [key, entry] of Object.entries(tree)) {
+    if (!Object.hasOwn(target, key)) return false;
+    if (typeof entry === 'string' ? leafDigest(target[key]) !== entry : !treeMatches(target[key], entry)) return false;
+  }
+  return true;
+}
+
+function isManagedModified(settings, raw) {
+  const { env, top } = parseManaged(raw);
+  for (const [key, hash] of Object.entries(env)) {
+    if (typeof settings.env?.[key] !== 'string' || digest(settings.env[key]) !== hash) return true;
+  }
+  if (!treeMatches(settings, top)) return true;
+  const extra = Object.keys(settings.env || {}).filter(managedKey)
+    .some(key => key !== TOKEN && key !== URL_KEY && !Object.hasOwn(env, key));
+  return extra || (Boolean(settings.model) && !Object.hasOwn(top, 'model'));
+}
+
+function hasPath(target, segments) {
+  let node = target;
+  for (const key of segments) {
+    if (!object(node) || !Object.hasOwn(node, key)) return false;
+    node = node[key];
+  }
+  return true;
+}
+
+module.exports = {
+  deepMerge, buildSettings, modelSettings, managedKey, validatePrivate, validateSettings, object,
+  buildManaged, parseManaged, cleanManaged, isManagedModified, hasPath,
+};

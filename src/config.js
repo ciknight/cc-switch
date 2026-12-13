@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { getCCSwitchDir, getProfilesDir, validateProfileName, profilePath } = require('./paths');
 const { assertPath, readJson, writeJson } = require('./storage');
-const { object, validateSettings, buildSettings } = require('./merge');
+const { object, validateSettings, buildSettings, modelSettings } = require('./merge');
 const CREDENTIAL_KEYS = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']);
 const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -72,7 +72,7 @@ function readSettings(file) {
   return validateSettings(data, file);
 }
 
-function loadSettings(dir, name) {
+function loadProfileBundle(dir, name) {
   validateProfileName(name);
   assertPath(dir, true);
   const base = path.join(dir, 'base.json');
@@ -84,10 +84,13 @@ function loadSettings(dir, name) {
   if (!profileExists(name, profiles)) {
     throw new Error(`profile "${name}" not found. Available profiles: ${listProfiles(profiles).join(', ') || '(none)'}`);
   }
-  return buildSettings(readSettings(base), readSettings(profilePath(profiles, name)), readJson(priv));
+  const profile = readSettings(profilePath(profiles, name));
+  const merged = buildSettings(readSettings(base), profile, readJson(priv));
+  // 普通切换只写入 profile 自身写明的非模型字段；base.json 的其余内容留给 --apply-template。
+  return { merged, patch: modelSettings(merged, profile) };
 }
 
 module.exports = {
   readJson, writeJson, readState, writeState, readManifest, readManifestData,
-  listProfiles, profileExists, isBuiltIn, readSettings, loadSettings,
+  listProfiles, profileExists, isBuiltIn, readSettings, loadProfileBundle,
 };

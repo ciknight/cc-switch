@@ -17,7 +17,7 @@ program.command('sync')
   .description('Update bundled profiles, keeping local changes and retired profiles')
   .action(() => require('../src/sync-profiles').run());
 
-const templateHelp = 'Also merge non-model template settings, including permissions and hooks (trusted templates only)';
+const templateHelp = 'Also merge the remaining settings from base.json, including permissions and hooks (trusted templates only)';
 program.command('use <profile>')
   .description('Update model and credentials in ~/.claude/settings.json')
   .option('--local', 'Write to ./.claude/settings.local.json (must be ignored in Git repositories)')

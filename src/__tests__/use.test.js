@@ -23,10 +23,68 @@ beforeEach(() => {
     model: 'sonnet',
     env: { ANTHROPIC_MODEL: 'glm-5.1' },
   }), 'utf8');
+  fs.writeFileSync(path.join(ccDir, 'profiles', 'high.json'), JSON.stringify({
+    model: 'sonnet',
+    effortLevel: 'high',
+  }), 'utf8');
   fs.writeFileSync(path.join(ccDir, 'state.json'), JSON.stringify({}), 'utf8');
 });
 afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true });
+});
+
+function quiet() {
+  return { warn: jest.spyOn(console, 'warn').mockImplementation(() => {}), error: jest.spyOn(console, 'error').mockImplementation(() => {}) };
+}
+
+function read(settingsPath) {
+  return JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+}
+
+function write(settingsPath, data) {
+  fs.writeFileSync(settingsPath, JSON.stringify(data), 'utf8');
+}
+
+test('applyProfile writes top-level settings from the profile and drops them when the next profile omits them', () => {
+  const settingsPath = path.join(tmpDir, 'settings.json');
+  const ccDir = path.join(tmpDir, 'cc');
+  const logs = quiet();
+  try {
+    applyProfile('high', settingsPath, ccDir);
+    // base.json 的非模型字段仍需 --apply-template。
+    expect(read(settingsPath)).toMatchObject({ effortLevel: 'high' });
+    expect(read(settingsPath).language).toBeUndefined();
+    expect(read(settingsPath).permissions).toBeUndefined();
+    applyProfile('high', settingsPath, ccDir, { applyTemplate: true });
+    expect(read(settingsPath)).toMatchObject({ effortLevel: 'high', language: 'Chinese' });
+    applyProfile('sonnet', settingsPath, ccDir);
+    expect(read(settingsPath).effortLevel).toBeUndefined();
+    expect(logs.warn).not.toHaveBeenCalled();
+  } finally {
+    logs.warn.mockRestore();
+    logs.error.mockRestore();
+  }
+});
+
+test('applyProfile keeps a user-edited profile setting that the next profile does not set', () => {
+  const settingsPath = path.join(tmpDir, 'settings.json');
+  const ccDir = path.join(tmpDir, 'cc');
+  const logs = quiet();
+  try {
+    applyProfile('high', settingsPath, ccDir);
+    write(settingsPath, { ...read(settingsPath), effortLevel: 'max' });
+    applyProfile('sonnet', settingsPath, ccDir);
+    const settings = read(settingsPath);
+    expect(settings.effortLevel).toBe('max');
+    expect(logs.warn.mock.calls.flat().join(' ')).toContain('effortLevel');
+    // 用户改过的值不再受管，之后的切换也不会清除它。
+    expect(settings._ccSwitchManaged.top).toEqual({ model: expect.any(String) });
+    applyProfile('high', settingsPath, ccDir);
+    expect(read(settingsPath).effortLevel).toBe('high');
+  } finally {
+    logs.warn.mockRestore();
+    logs.error.mockRestore();
+  }
 });
 
 test('applyProfile writes merged settings.json', () => {

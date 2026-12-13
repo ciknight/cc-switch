@@ -29,10 +29,23 @@ beforeEach(() => {
   fs.writeFileSync(path.join(ccDir, 'profiles', 'bare.json'), JSON.stringify({
     env: { ANTHROPIC_MODEL: 'bare-model' },
   }), 'utf8');
+  fs.writeFileSync(path.join(ccDir, 'profiles', 'high.json'), JSON.stringify({
+    effortLevel: 'high',
+    env: { ANTHROPIC_MODEL: 'high-model', EXTRA: '1' },
+  }), 'utf8');
 });
 afterEach(() => {
   jest.restoreAllMocks();
   fs.rmSync(tmpDir, { recursive: true });
+});
+
+test('buildEnvSettings includes top-level settings written in the profile itself', () => {
+  const { buildEnvSettings } = require('../commands/env');
+  const out = buildEnvSettings(ccDir, 'high');
+  expect(out.effortLevel).toBe('high');
+  expect(out.env.EXTRA).toBeUndefined(); // 非受管 env 仍不注入
+  expect(out.language).toBeUndefined(); // base.json 的非模型字段不注入
+  expect(out.permissions).toBeUndefined();
 });
 
 test('buildEnvSettings returns merged env plus model only', () => {
@@ -115,6 +128,18 @@ describe('launch', () => {
     const settingsFile = settingsFileFrom(fake.calls[0]);
     const content = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     expect(Object.keys(content).sort()).toEqual(['env', 'model']);
+    expect(content.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test');
+    fake.children[0].emit('close', 0);
+    await p;
+  });
+
+  test('writes profile-level settings into the temp file', async () => {
+    const { launch } = require('../commands/env');
+    const fake = makeFakeSpawn();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const p = launch('high', [], { configDir: ccDir, claudeBin: process.execPath, spawnFn: fake.spawnFn });
+    const content = JSON.parse(fs.readFileSync(settingsFileFrom(fake.calls[0]), 'utf8'));
+    expect(content.effortLevel).toBe('high');
     expect(content.env.ANTHROPIC_AUTH_TOKEN).toBe('sk-test');
     fake.children[0].emit('close', 0);
     await p;
