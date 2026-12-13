@@ -22,8 +22,15 @@ function validateSettings(settings, source) {
   if (Object.hasOwn(settings, 'env')) {
     if (!object(settings.env)) throw new Error(`Invalid env in ${source}: expected an object`);
     for (const [key, value] of Object.entries(settings.env)) {
-      if (typeof value !== 'string' || !key || /[=\0]/.test(key) || value.includes('\0')) {
-        throw new Error(`Invalid env entry in ${source}: expected strings`);
+      if (!key || /[=\0]/.test(key)) {
+        throw new Error(`Invalid env key in ${source}`);
+      }
+      if (typeof value !== 'string') {
+        const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+        throw new Error(`Invalid env entry "${key}" in ${source}: expected string, got ${actual}`);
+      }
+      if (value.includes('\0')) {
+        throw new Error(`Invalid env entry "${key}" in ${source}: NUL byte is not allowed`);
       }
     }
   }

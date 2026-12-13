@@ -4,6 +4,8 @@ const path = require('path');
 const { getCCSwitchDir, getProfilesDir, validateProfileName, profilePath } = require('./paths');
 const { assertPath, readJson, writeJson } = require('./storage');
 const { object, validateSettings, buildSettings } = require('./merge');
+const CREDENTIAL_KEYS = new Set(['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL']);
+const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 function readState(dir = getCCSwitchDir()) {
   const file = path.join(dir, 'state.json');
@@ -58,9 +60,14 @@ function isBuiltIn(name, dir) {
 
 function readSettings(file) {
   const data = readJson(file);
-  // 兼容旧版 Kimi 模板及由它生成的 settings。
-  if (object(data?.env) && Number.isSafeInteger(data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)) {
-    data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(data.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  // 兼容旧版模板及手写配置中的布尔/数值型环境变量，统一规范化为字符串。
+  if (object(data?.env)) {
+    for (const [key, value] of Object.entries(data.env)) {
+      if (CREDENTIAL_KEYS.has(key) || UNSAFE_KEYS.has(key)) continue;
+      if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
+        data.env[key] = String(value);
+      }
+    }
   }
   return validateSettings(data, file);
 }

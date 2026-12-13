@@ -1,5 +1,5 @@
 'use strict';
-const { deepMerge, buildSettings } = require('../merge');
+const { deepMerge, buildSettings, validateSettings } = require('../merge');
 
 test('deepMerge combines disjoint objects', () => {
   expect(deepMerge({ a: 1 }, { b: 2 })).toEqual({ a: 1, b: 2 });
@@ -77,4 +77,15 @@ test('buildSettings falls back to private values when profile omits tokens', () 
   expect(result.env.ANTHROPIC_AUTH_TOKEN).toBe('private-token');
   expect(result.env.ANTHROPIC_BASE_URL).toBe('https://private.api');
   expect(result.env.ATTR).toBe('0');
+});
+
+test('validateSettings reports offending env key and rejects invalid keys or NUL bytes', () => {
+  expect(() => validateSettings({ env: { ENABLE_TOOL_SEARCH: true } }, 'qwen.json'))
+    .toThrow('Invalid env entry "ENABLE_TOOL_SEARCH" in qwen.json: expected string, got boolean');
+  expect(() => validateSettings({ env: { 'A=B': '1' } }, 'qwen.json'))
+    .toThrow('Invalid env key in qwen.json');
+  expect(() => validateSettings({ env: { '': '1' } }, 'qwen.json'))
+    .toThrow('Invalid env key in qwen.json');
+  expect(() => validateSettings({ env: { SECRET: 'abc\0def' } }, 'qwen.json'))
+    .toThrow('Invalid env entry "SECRET" in qwen.json: NUL byte is not allowed');
 });

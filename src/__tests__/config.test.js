@@ -15,7 +15,7 @@ jest.mock('../paths', () => {
   };
 });
 
-const { readJson, writeJson, readState, writeState, readManifest, listProfiles, profileExists, isBuiltIn } = require('../config');
+const { readJson, writeJson, readState, writeState, readManifest, listProfiles, profileExists, isBuiltIn, readSettings } = require('../config');
 
 let tmpDir;
 beforeEach(() => {
@@ -73,4 +73,39 @@ test('isBuiltIn returns true for name in manifest', () => {
 
 test('readManifest returns empty array when missing', () => {
   expect(readManifest()).toEqual([]);
+});
+
+test('readSettings normalizes boolean and numeric env values to strings', () => {
+  const filePath = path.join(tmpDir, 'profile.json');
+  writeJson(filePath, {
+    env: {
+      ANTHROPIC_MODEL: 'demo',
+      ENABLE_TOOL_SEARCH: true,
+      DISABLE_FLAG: false,
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: 1000000,
+    },
+  });
+  expect(readSettings(filePath)).toEqual({
+    env: {
+      ANTHROPIC_MODEL: 'demo',
+      ENABLE_TOOL_SEARCH: 'true',
+      DISABLE_FLAG: 'false',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000',
+    },
+  });
+});
+
+test('readSettings rejects null, objects, arrays, and non-string credentials in env', () => {
+  const cases = [
+    { env: { BAD: null }, pattern: /"BAD".*got null/ },
+    { env: { BAD: [] }, pattern: /"BAD".*got array/ },
+    { env: { BAD: {} }, pattern: /"BAD".*got object/ },
+    { env: { ANTHROPIC_AUTH_TOKEN: 12345 }, pattern: /"ANTHROPIC_AUTH_TOKEN".*got number/ },
+    { env: { ANTHROPIC_BASE_URL: true }, pattern: /"ANTHROPIC_BASE_URL".*got boolean/ },
+  ];
+  for (const [i, { env, pattern }] of cases.entries()) {
+    const filePath = path.join(tmpDir, `bad-${i}.json`);
+    writeJson(filePath, { env });
+    expect(() => readSettings(filePath)).toThrow(pattern);
+  }
 });
