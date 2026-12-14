@@ -80,12 +80,13 @@ test('switches apply the settings written in a profile and clean them up later',
   expect(readJson(globalFile).effortLevel).toBe('high');
   expect(readJson(globalFile).env.ENABLE_TOOL_SEARCH).toBe('true');
   expect(readJson(globalFile).language).toBeUndefined();
-  expect(run(['use', 'glm']).status).toBe(0);
+  // kimi 是不含 effortLevel 的内置 profile；glm 自身声明了 effortLevel，会写入该字段。
+  expect(run(['use', 'kimi']).status).toBe(0);
   expect(readJson(globalFile).effortLevel).toBeUndefined();
   expect(readJson(globalFile).env.ENABLE_TOOL_SEARCH).toBeUndefined();
   expect(run(['use', 'custom']).status).toBe(0);
   writeJson(globalFile, { ...readJson(globalFile), effortLevel: 'max' });
-  const switched = run(['use', 'glm']);
+  const switched = run(['use', 'kimi']);
   expect(switched.stderr).toContain('effortLevel');
   expect(readJson(globalFile).effortLevel).toBe('max');
 });
