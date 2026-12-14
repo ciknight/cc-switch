@@ -1,8 +1,8 @@
 {
   "env": {
-    "ANTHROPIC_MODEL": "gpt-6.1-sol[1m]",
-    "ANTHROPIC_DEFAULT_FABLE_MODEL": "gpt-6-astra[1m]",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "gpt-6.1-sol[1m]",
+    "ANTHROPIC_MODEL": "gpt-6.2-sol[1m]",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL": "gpt-6.2-astra[1m]",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "gpt-6.2-sol[1m]",
     "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-6.1-terra",
     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gpt-6.1-luna",
     "ANTHROPIC_SMALL_FAST_MODEL": "gpt-6.1-luna",
